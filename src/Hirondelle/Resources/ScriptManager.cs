@@ -16,14 +16,10 @@ internal static class ScriptManager
             if (stream is null) { continue; }
 
             using var reader = new StreamReader(stream);
-            
-            var sql = reader.ReadToEnd()
-                            .ReplaceLineEndings("\n")
-                            .Trim();
-            
+
             yield return new Script(
-                ScriptInfo.Parse(resource.Value),
-                sql
+                resource.Value,
+                reader.ReadToEnd()
             );
         }
     }
