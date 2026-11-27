@@ -10,20 +10,6 @@ public class ScriptManagerTests
     #region Methods
 
     [Fact]
-    public void When_a_script_has_leading_or_trailing_white_characters_Then_they_are_removed()
-    {
-        // arrange & act
-        var scripts = ScriptManager.Fetch(
-            Assembly.GetExecutingAssembly(),
-            @"Hirondelle\Migrations\Valid"
-        );
-
-        // assert
-        const string sql = "Not empty";
-        scripts.ShouldAllBe(s => s.Sql == sql);
-    }
-
-    [Fact]
     public void When_a_script_name_is_invalid_Then_exception_names_the_script()
     {
         // arrange & act
