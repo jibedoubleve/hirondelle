@@ -18,11 +18,9 @@ internal class JournalValidator
 
     #region Methods
 
-    public IReadOnlyList<ValidationError> Validate(IReadOnlyCollection<Script> scripts)
+    private void ValidateMismatchAndMissing(List<ValidationError> errors, IReadOnlyCollection<Script> scripts)
     {
         var scriptDic = scripts.ToDictionary(s => s.Info.FileName);
-        var errors = new List<ValidationError>();
-
         foreach (var journalEntry in _journal)
         {
             if (!scriptDic.TryGetValue(journalEntry.Script, out var script))
@@ -37,7 +35,6 @@ internal class JournalValidator
 
             if (journalEntry.Hash != script.Hash)
             {
-                // hash mismatch
                 errors.Add(new ValidationError(
                     journalEntry.Script,
                     ValidationErrorKind.HashMismatch,
@@ -45,6 +42,28 @@ internal class JournalValidator
                 ));
             }
         }
+    }
+
+    private void ValidateVersion(List<ValidationError> errors, IReadOnlyCollection<Script> scripts)
+    {
+        var maxVersion = _journal.Max(e => ScriptInfo.Parse(e.Script).Version);
+        var applied = _journal.Select(e => e.Script).ToHashSet();
+        var err = scripts.Where(s => !applied.Contains(s.Info.FileName))
+                         .Where(script => script.Info.Version < maxVersion)
+                         .Select(script => new ValidationError(
+                             script.Info.FileName,
+                             ValidationErrorKind.VersionBelowLatest,
+                             $"Script '{script.Info.FileName}' has a lower version than the latest applied script..."
+                         ));
+        errors.AddRange(err);
+    }
+
+    public IReadOnlyList<ValidationError> Validate(IReadOnlyCollection<Script> scripts)
+    {
+        var errors = new List<ValidationError>();
+
+        ValidateMismatchAndMissing(errors, scripts);
+        ValidateVersion(errors, scripts);
 
         return errors;
     }

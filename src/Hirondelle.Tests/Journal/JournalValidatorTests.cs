@@ -230,5 +230,128 @@ public class JournalValidatorTests
               .Script.ShouldBe("0.1.0_Init.sql");
     }
 
+    [Fact]
+    public void When_pending_script_has_a_lower_version_than_the_latest_applied_Then_a_version_error_is_returned()
+    {
+        // arrange
+        var applied = new Script("0.2.0_Users.sql", "create table users (id integer);");
+        var pending = new Script("0.1.5_Fix.sql", "create table fix (id integer);");
+        var validator = new JournalValidator([Applied(applied)]);
+
+        // act
+        var errors = validator.Validate([applied, pending]);
+
+        // assert
+        var error = errors.ShouldHaveSingleItem();
+        error.ShouldSatisfyAllConditions(
+            e => e.Kind.ShouldBe(ValidationErrorKind.VersionBelowLatest),
+            e => e.Script.ShouldBe("0.1.5_Fix.sql")
+        );
+    }
+
+    [Fact]
+    public void When_pending_script_has_a_higher_version_than_the_latest_applied_Then_no_error_is_returned()
+    {
+        // arrange
+        var applied = new Script("0.1.0_Init.sql", "create table t (id integer);");
+        var pending = new Script("0.2.0_Users.sql", "create table users (id integer);");
+        var validator = new JournalValidator([Applied(applied)]);
+
+        // act
+        var errors = validator.Validate([applied, pending]);
+
+        // assert
+        errors.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_several_pending_scripts_have_a_lower_version_Then_all_are_returned()
+    {
+        // arrange
+        var applied = new Script("0.3.0_Roles.sql", "create table roles (id integer);");
+        var validator = new JournalValidator([Applied(applied)]);
+
+        // act
+        var errors = validator.Validate(
+            [
+                applied,
+                new Script("0.1.5_Fix.sql", "select 1;"),
+                new Script("0.2.5_Fix.sql", "select 2;"),
+                new Script("0.4.0_Next.sql", "select 3;")
+            ]
+        );
+
+        // assert
+        errors.ShouldAllBe(e => e.Kind == ValidationErrorKind.VersionBelowLatest);
+        errors.Select(e => e.Script)
+              .ShouldBe(["0.1.5_Fix.sql", "0.2.5_Fix.sql"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void When_applied_scripts_have_a_lower_version_than_the_latest_applied_Then_no_error_is_returned()
+    {
+        // arrange
+        var first = new Script("0.1.0_Init.sql", "create table t (id integer);");
+        var second = new Script("0.2.0_Users.sql", "create table users (id integer);");
+        var latest = new Script("0.3.0_Roles.sql", "create table roles (id integer);");
+        var validator = new JournalValidator([Applied(first), Applied(second), Applied(latest)]);
+
+        // act
+        var errors = validator.Validate([first, second, latest]);
+
+        // assert
+        // Only pending scripts are compared with the latest applied version.
+        errors.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_latest_applied_script_is_not_the_last_journal_entry_Then_the_highest_version_is_used()
+    {
+        // arrange
+        var latest = new Script("0.3.0_Roles.sql", "create table roles (id integer);");
+        var older = new Script("0.1.0_Init.sql", "create table t (id integer);");
+        var pending = new Script("0.2.0_Users.sql", "create table users (id integer);");
+        var validator = new JournalValidator([Applied(latest), Applied(older)]);
+
+        // act
+        var errors = validator.Validate([latest, older, pending]);
+
+        // assert
+        var error = errors.ShouldHaveSingleItem();
+        error.ShouldSatisfyAllConditions(
+            e => e.Kind.ShouldBe(ValidationErrorKind.VersionBelowLatest),
+            e => e.Script.ShouldBe("0.2.0_Users.sql")
+        );
+    }
+
+    [Theory]
+    [InlineData("0.2.0.sql", "0.2.0.1.sql", false)]
+    [InlineData("0.2.0.1.sql", "0.2.0.sql", true)]
+    [InlineData("0.2.0.1.sql", "0.2.0.2.sql", false)]
+    [InlineData("0.9.0.sql", "0.10.0.sql", false)]
+    [InlineData("0.10.0.sql", "0.9.0.sql", true)]
+    public void When_comparing_pending_version_with_latest_applied_Then_versions_are_compared_numerically(
+        string appliedName, string pendingName, bool isError)
+    {
+        // arrange
+        var applied = new Script(appliedName, "select 1;");
+        var pending = new Script(pendingName, "select 2;");
+        var validator = new JournalValidator([Applied(applied)]);
+
+        // act
+        var errors = validator.Validate([applied, pending]);
+
+        // assert
+        if (isError)
+        {
+            var error = errors.ShouldHaveSingleItem();
+            error.ShouldSatisfyAllConditions(
+                e => e.Kind.ShouldBe(ValidationErrorKind.VersionBelowLatest),
+                e => e.Script.ShouldBe(pendingName)
+            );
+        }
+        else { errors.ShouldBeEmpty(); }
+    }
+
     #endregion
 }
