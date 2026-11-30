@@ -1,5 +1,7 @@
 using System.Data;
+using Hirondelle.Journal;
 using Hirondelle.Managers;
+using Hirondelle.Scripts;
 using Microsoft.Data.Sqlite;
 using Shouldly;
 using Xunit;
@@ -40,6 +42,15 @@ public class SqlManagerTests
                               and name = '__migration_history'
                            """;
         return (long)ExecuteScalar(connection, sql)! == 1;
+    }
+
+    private static void InsertJournal(SqliteConnection connection, string script, string hash)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "insert into __migration_history (script, sha256) values (@script, @sha256)";
+        command.Parameters.AddWithValue("@script", script);
+        command.Parameters.AddWithValue("@sha256", hash);
+        command.ExecuteNonQuery();
     }
 
     [Fact]
@@ -108,6 +119,63 @@ public class SqlManagerTests
     }
 
     [Fact]
+    public void When_journal_contains_one_entry_Then_it_is_returned_with_its_hash()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+        var script = new Script("0.1.0_Init.sql", "create table t (id integer);");
+        InsertJournal(connection, "0.1.0_Init.sql", script.Hash);
+
+        // act
+        var journal = manager.ReadJournal();
+
+        // assert
+        journal.ShouldBe([new JournalEntry("0.1.0_Init.sql", script.Hash)]);
+    }
+
+    [Fact]
+    public void When_journal_contains_several_entries_Then_all_are_returned()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+        InsertJournal(connection, "0.1.0_Init.sql", "hash-1");
+        InsertJournal(connection, "0.2.0_Users.sql", "hash-2");
+        InsertJournal(connection, "0.2.0.1_Fix.sql", "hash-3");
+
+        // act
+        var journal = manager.ReadJournal();
+
+        // assert
+        journal.ShouldBe(
+            [
+                new JournalEntry("0.1.0_Init.sql", "hash-1"),
+                new JournalEntry("0.2.0_Users.sql", "hash-2"),
+                new JournalEntry("0.2.0.1_Fix.sql", "hash-3")
+            ],
+            ignoreOrder: true
+        );
+    }
+
+    [Fact]
+    public void When_journal_is_empty_Then_no_entry_is_returned()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+
+        // act
+        var journal = manager.ReadJournal();
+
+        // assert
+        journal.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void When_no_table_in_the_database_Then_new_migration_table_is_created()
     {
         // arrange
@@ -136,6 +204,24 @@ public class SqlManagerTests
 
         // assert
         insert.ShouldThrow<SqliteException>();
+    }
+
+    [Fact]
+    public void When_script_is_inserted_without_hash_Then_exception_is_thrown()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+
+        // act
+        var insert = () =>
+            ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+
+        // assert
+        // SQLITE_CONSTRAINT_NOTNULL (1299): the failure comes from the 'not null' constraint, not from another one.
+        insert.ShouldThrow<SqliteException>()
+              .SqliteExtendedErrorCode.ShouldBe(1299);
     }
 
     [Fact]

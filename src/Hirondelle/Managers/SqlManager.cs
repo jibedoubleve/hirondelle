@@ -1,10 +1,20 @@
 using System.Data;
+using Hirondelle.Journal;
+using Hirondelle.Scripts;
 
 namespace Hirondelle.Managers;
 
 internal class SqlManager
 {
     #region Fields
+
+    private const string CreateTableSql = $"""
+                                           create table {TableName} (
+                                               script     text primary key,
+                                               sha256     integer,
+                                               applied_at text not null default(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                                           );
+                                           """;
 
     private const string TableName = "__migration_history";
 
@@ -41,16 +51,30 @@ internal class SqlManager
     {
         if (TableExists()) { return; }
 
-        const string createTableSql = $"""
-                                       create table {TableName} (
-                                           script     text primary key,
-                                           sha256     integer,
-                                           applied_at text not null default(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                                       );
-                                       """;
         using var command = _connection.CreateCommand();
-        command.CommandText = createTableSql;
+        command.CommandText = CreateTableSql;
         command.ExecuteNonQuery();
+    }
+
+    public IReadOnlyCollection<JournalEntry> ReadJournal()
+    {
+        const string sql = $"select script, sha256 from {TableName}";
+        if (_connection.State != ConnectionState.Open)
+        {
+            _connection.Open();
+        }
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        using var reader = cmd.ExecuteReader();
+        var entries = new List<JournalEntry>();
+        while (reader.Read())
+            entries.Add(new JournalEntry(
+                reader.GetString(0),
+                reader.GetString(1))
+            );
+
+        return entries;
     }
 
     #endregion
