@@ -50,9 +50,11 @@ public class SqliteMigratorTests : IDisposable
     private void InsertJournal(string script, string hash)
     {
         using var command = _connection.CreateCommand();
-        command.CommandText = "insert into __migration_history (script, sha256) values (@script, @sha256)";
+        command.CommandText =
+            "insert into __migration_history (script, sha256, content) values (@script, @sha256, @content)";
         command.Parameters.AddWithValue("@script", script);
         command.Parameters.AddWithValue("@sha256", hash);
+        command.Parameters.AddWithValue("@content", "dummy sql");
         command.ExecuteNonQuery();
     }
 

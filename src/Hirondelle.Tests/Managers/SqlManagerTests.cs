@@ -48,10 +48,13 @@ public class SqlManagerTests
 
     private static void InsertJournal(SqliteConnection connection, string script, string hash)
     {
+        const string sql = "dummy sql";
         using var command = connection.CreateCommand();
-        command.CommandText = "insert into __migration_history (script, sha256) values (@script, @sha256)";
+        command.CommandText =
+            "insert into __migration_history (script, sha256, content) values (@script, @sha256, @sql)";
         command.Parameters.AddWithValue("@script", script);
         command.Parameters.AddWithValue("@sha256", hash);
+        command.Parameters.AddWithValue("@sql", sql);
         command.ExecuteNonQuery();
     }
 
@@ -64,7 +67,11 @@ public class SqlManagerTests
         manager.EnsureMigrationHistoryTable();
 
         // act
-        ExecuteNonQuery(connection, "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')");
+        ExecuteNonQuery(connection,
+            """
+            insert into __migration_history (script, sha256, content) 
+            values ('0.1.0_Init.sql', '1', 'dummy sql')
+            """);
 
         // assert
         var executedAt = ExecuteScalar(connection, "select applied_at from __migration_history") as string;
@@ -198,7 +205,10 @@ public class SqlManagerTests
         using var connection = new SqliteConnection(ConnectionString);
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
-        const string sql = "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')";
+        const string sql = """
+                           insert into __migration_history (script, sha256, content) 
+                           values ('0.1.0_Init.sql', '1', 'dummy sql')
+                           """;
         ExecuteNonQuery(connection, sql);
 
         // act
@@ -218,7 +228,31 @@ public class SqlManagerTests
 
         // act
         var insert = () =>
-            ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+            ExecuteNonQuery(
+                connection,
+                "insert into __migration_history (script, content) values ('0.1.0_Init.sql', 'dummy sql')"
+            );
+
+        // assert
+        // SQLITE_CONSTRAINT_NOTNULL (1299): the failure comes from the 'not null' constraint, not from another one.
+        insert.ShouldThrow<SqliteException>()
+              .SqliteExtendedErrorCode.ShouldBe(1299);
+    }
+
+    [Fact]
+    public void When_script_is_inserted_without_content_Then_exception_is_thrown()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        manager.EnsureMigrationHistoryTable();
+
+        // act
+        var insert = () =>
+            ExecuteNonQuery(
+                connection,
+                "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')"
+            );
 
         // assert
         // SQLITE_CONSTRAINT_NOTNULL (1299): the failure comes from the 'not null' constraint, not from another one.
@@ -233,7 +267,11 @@ public class SqlManagerTests
         using var connection = new SqliteConnection(ConnectionString);
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
-        ExecuteNonQuery(connection, "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')");
+        ExecuteNonQuery(connection,
+            """
+            insert into __migration_history (script, sha256, content)
+            values ('0.1.0_Init.sql', '1', 'dummy sql')
+            """);
 
         // act
         manager.EnsureMigrationHistoryTable();
@@ -280,7 +318,7 @@ public class SqlManagerTests
         var columns = new List<(string Name, long Pk)>();
         while (reader.Read()) columns.Add((reader.GetString(0), reader.GetInt64(1)));
 
-        columns.Select(c => c.Name).ShouldBe(["script", "sha256", "applied_at"]);
+        columns.Select(c => c.Name).ShouldBe(["script", "sha256", "content", "applied_at"]);
         columns.Single(c => c.Pk == 1).Name.ShouldBe("script");
     }
 
