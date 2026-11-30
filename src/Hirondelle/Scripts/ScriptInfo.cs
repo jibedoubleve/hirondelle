@@ -6,16 +6,18 @@ internal sealed partial record ScriptInfo
 {
     #region Constructors
 
-    private ScriptInfo(Version version, string name)
+    private ScriptInfo(Version version, string name, string fileName)
     {
         Version = version;
         Name = name;
+        FileName = fileName;
     }
 
     #endregion
 
     #region Properties
 
+    public string FileName { get; }
     public string Name { get; }
     public Version Version { get; }
 
@@ -31,20 +33,20 @@ internal sealed partial record ScriptInfo
     {
         ArgumentNullException.ThrowIfNull(scriptName);
 
-        scriptName = scriptName[(scriptName.LastIndexOfAny(['\\', '/']) + 1)..];
-        var matches = NameParser().Matches(scriptName);
+        var fileName = scriptName[(scriptName.LastIndexOfAny(['\\', '/']) + 1)..];
+        var matches = NameParser().Matches(fileName);
 
-        if (matches.Count == 0) { throw new ArgumentException($"Invalid script name: {scriptName}"); }
+        if (matches.Count == 0) { throw new ArgumentException($"Invalid script name: {fileName}"); }
 
         var name = matches[0].Groups["name"].Value;
-        
+
         try
         {
             var version = ParseNormalized(matches[0].Groups["version"].Value);
 
-            return new ScriptInfo(version, name);
+            return new ScriptInfo(version, name, fileName);
         }
-        catch (Exception ex) { throw new ArgumentException($"Invalid version in script name: {scriptName}", ex); }
+        catch (Exception ex) { throw new ArgumentException($"Invalid version in script name: {fileName}", ex); }
 
 
         static Version ParseNormalized(string versionString)

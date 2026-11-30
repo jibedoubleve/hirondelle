@@ -29,6 +29,21 @@ public class ScriptInfoTests
         act.ShouldThrow<ArgumentException>();
     }
 
+    [Theory]
+    [InlineData("1.0.0_create_tables.sql", "1.0.0_create_tables.sql")]
+    [InlineData(@"Migrations\1.0.0_create_tables.sql", "1.0.0_create_tables.sql")]
+    [InlineData("Migrations/Users/1.2.0.sql", "1.2.0.sql")]
+    [InlineData("1.0.0_CREATE_TABLES.SQL", "1.0.0_CREATE_TABLES.SQL")]
+    public void When_parsing_script_name_Then_FileName_is_the_name_without_its_folder(
+        string scriptName, string fileName)
+    {
+        // act
+        var scriptInfo = ScriptInfo.Parse(scriptName);
+
+        // assert
+        scriptInfo.FileName.ShouldBe(fileName);
+    }
+
     [Fact]
     public void When_parsing_null_script_name_Then_ArgumentNullException_is_thrown()
     {
