@@ -1,0 +1,200 @@
+using System.Data;
+using Hirondelle.Managers;
+using Microsoft.Data.Sqlite;
+using Shouldly;
+using Xunit;
+
+namespace Hirondelle.Tests.Managers;
+
+public class SqlManagerTests
+{
+    #region Fields
+
+    private const string ConnectionString = "Data Source=:memory:";
+
+    #endregion
+
+    #region Methods
+
+    private static void ExecuteNonQuery(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private static object? ExecuteScalar(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    private static bool HasMigrationTables(SqliteConnection connection)
+    {
+        const string sql = """
+                           select count(*)
+                           from sqlite_schema
+                           where
+                              type = 'table'
+                              and name = '__migration_history'
+                           """;
+        return (long)ExecuteScalar(connection, sql)! == 1;
+    }
+
+    [Fact]
+    public void When_a_row_is_inserted_without_date_Then_executed_at_is_set()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+
+        // act
+        ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+
+        // assert
+        var executedAt = ExecuteScalar(connection, "select applied_at from __migration_history") as string;
+        executedAt.ShouldNotBeNullOrWhiteSpace();
+        executedAt.ShouldMatch(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$");
+    }
+
+    [Fact]
+    public void When_called_twice_Then_no_exception_is_thrown()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+
+        // act
+        var ensure = manager.EnsureMigrationHistoryTable;
+
+        // assert
+        ensure.ShouldNotThrow();
+        HasMigrationTables(connection).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void When_connection_is_already_open_Then_table_is_created_on_it()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        var manager = new SqlManager(connection);
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        // An in-memory database lives with its connection: the table is only visible if the same one was used.
+        connection.State.ShouldBe(ConnectionState.Open);
+        HasMigrationTables(connection).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void When_connection_is_closed_Then_it_is_opened()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        connection.State.ShouldBe(ConnectionState.Closed);
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        connection.State.ShouldBe(ConnectionState.Open);
+    }
+
+    [Fact]
+    public void When_no_table_in_the_database_Then_new_migration_table_is_created()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        HasMigrationTables(connection).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void When_same_script_is_inserted_twice_Then_exception_is_thrown()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+        const string sql = "insert into __migration_history (script) values ('0.1.0_Init.sql')";
+        ExecuteNonQuery(connection, sql);
+
+        // act
+        var insert = () => ExecuteNonQuery(connection, sql);
+
+        // assert
+        insert.ShouldThrow<SqliteException>();
+    }
+
+    [Fact]
+    public void When_table_already_contains_rows_Then_rows_are_preserved()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+        manager.EnsureMigrationHistoryTable();
+        ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        ExecuteScalar(connection, "select script from __migration_history")
+            .ShouldBe("0.1.0_Init.sql");
+    }
+
+    [Fact]
+    public void When_table_already_in_the_database_Then_existing_table_is_kept()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+
+        connection.Open();
+        ExecuteNonQuery(connection, "create table __migration_history (id integer primary key)");
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        HasMigrationTables(connection).ShouldBeTrue();
+        // The original table has an 'id' column the created one does not have: it was not recreated.
+        ExecuteScalar(connection, "select count(*) from pragma_table_info('__migration_history') where name = 'id'")
+            .ShouldBe(1L);
+    }
+
+    [Fact]
+    public void When_table_is_created_Then_it_has_the_expected_columns()
+    {
+        // arrange
+        using var connection = new SqliteConnection(ConnectionString);
+        var manager = new SqlManager(connection);
+
+        // act
+        manager.EnsureMigrationHistoryTable();
+
+        // assert
+        using var command = connection.CreateCommand();
+        command.CommandText = "select name, pk from pragma_table_info('__migration_history') order by cid";
+        using var reader = command.ExecuteReader();
+        var columns = new List<(string Name, long Pk)>();
+        while (reader.Read()) columns.Add((reader.GetString(0), reader.GetInt64(1)));
+
+        columns.Select(c => c.Name).ShouldBe(["script", "sha256", "applied_at"]);
+        columns.Single(c => c.Pk == 1).Name.ShouldBe("script");
+    }
+
+    #endregion
+}
