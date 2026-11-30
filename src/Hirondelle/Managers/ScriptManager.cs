@@ -1,7 +1,7 @@
 using System.Reflection;
 using Hirondelle.Scripts;
 
-namespace Hirondelle.Resources;
+namespace Hirondelle.Managers;
 
 internal static class ScriptManager
 {

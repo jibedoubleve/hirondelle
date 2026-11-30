@@ -1,9 +1,9 @@
 using System.Reflection;
-using Hirondelle.Resources;
+using Hirondelle.Managers;
 using Shouldly;
 using Xunit;
 
-namespace Hirondelle.Tests.Resources;
+namespace Hirondelle.Tests.Managers;
 
 public class ScriptManagerTests
 {
