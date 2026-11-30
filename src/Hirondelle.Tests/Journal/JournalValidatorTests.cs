@@ -102,7 +102,7 @@ public class JournalValidatorTests
     }
 
     [Fact]
-    public void When_applied_script_is_missing_from_resources_Then_no_hash_mismatch_is_returned()
+    public void When_applied_script_is_missing_from_resources_Then_a_missing_resource_is_returned()
     {
         // arrange
         var script = new Script("0.2.0_Users.sql", "create table users (id integer);");
@@ -117,8 +117,101 @@ public class JournalValidatorTests
         var errors = validator.Validate([script]);
 
         // assert
-        // A missing resource is #11's concern: this test only guards against a false hash mismatch.
-        errors.ShouldNotContain(e => e.Kind == ValidationErrorKind.HashMismatch);
+        var error = errors.ShouldHaveSingleItem();
+        error.ShouldSatisfyAllConditions(
+            e => e.Kind.ShouldBe(ValidationErrorKind.MissingResource),
+            e => e.Script.ShouldBe("0.1.0_Init.sql")
+        );
+    }
+
+    [Fact]
+    public void When_several_applied_scripts_are_missing_from_resources_Then_all_are_returned()
+    {
+        // arrange
+        var present = new Script("0.3.0_Roles.sql", "create table roles (id integer);");
+        var validator = new JournalValidator(
+            [
+                new JournalEntry("0.1.0_Init.sql", "hash-1"),
+                new JournalEntry("0.2.0_Users.sql", "hash-2"),
+                Applied(present)
+            ]
+        );
+
+        // act
+        var errors = validator.Validate([present]);
+
+        // assert
+        errors.ShouldAllBe(e => e.Kind == ValidationErrorKind.MissingResource);
+        errors.Select(e => e.Script)
+              .ShouldBe(["0.1.0_Init.sql", "0.2.0_Users.sql"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void When_no_script_is_embedded_Then_every_applied_script_is_missing()
+    {
+        // arrange
+        var validator = new JournalValidator(
+            [
+                new JournalEntry("0.1.0_Init.sql", "hash-1"),
+                new JournalEntry("0.2.0.sql", "hash-2")
+            ]
+        );
+
+        // act
+        var errors = validator.Validate([]);
+
+        // assert
+        errors.ShouldAllBe(e => e.Kind == ValidationErrorKind.MissingResource);
+        errors.Select(e => e.Script)
+              .ShouldBe(["0.1.0_Init.sql", "0.2.0.sql"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void When_applied_script_is_renamed_Then_a_missing_resource_is_returned_for_its_old_name()
+    {
+        // arrange
+        const string sql = "create table t (id integer);";
+        var original = new Script("0.1.0_Init.sql", sql);
+        var renamed = new Script("0.1.0_Initial.sql", sql);
+        var validator = new JournalValidator([Applied(original)]);
+
+        // act
+        var errors = validator.Validate([renamed]);
+
+        // assert
+        // Same content under a new name: the old name is missing, not modified.
+        var error = errors.ShouldHaveSingleItem();
+        error.ShouldSatisfyAllConditions(
+            e => e.Kind.ShouldBe(ValidationErrorKind.MissingResource),
+            e => e.Script.ShouldBe("0.1.0_Init.sql")
+        );
+    }
+
+    [Fact]
+    public void When_one_script_is_missing_and_another_is_modified_Then_both_errors_are_returned()
+    {
+        // arrange
+        var applied = new Script("0.2.0_Users.sql", "create table users (id integer);");
+        var modified = new Script("0.2.0_Users.sql", "create table users (id integer, name text);");
+        var validator = new JournalValidator(
+            [
+                new JournalEntry("0.1.0_Init.sql", "hash-1"),
+                Applied(applied)
+            ]
+        );
+
+        // act
+        var errors = validator.Validate([modified]);
+
+        // assert
+        errors.Select(e => (e.Script, e.Kind))
+              .ShouldBe(
+                  [
+                      ("0.1.0_Init.sql", ValidationErrorKind.MissingResource),
+                      ("0.2.0_Users.sql", ValidationErrorKind.HashMismatch)
+                  ],
+                  ignoreOrder: true
+              );
     }
 
     [Fact]
