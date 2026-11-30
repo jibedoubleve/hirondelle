@@ -1,6 +1,5 @@
 using System.Data;
 using Hirondelle.Journal;
-using Hirondelle.Scripts;
 
 namespace Hirondelle.Managers;
 
@@ -11,7 +10,7 @@ internal class SqlManager
     private const string CreateTableSql = $"""
                                            create table {TableName} (
                                                script     text primary key,
-                                               sha256     integer,
+                                               sha256     text not null,
                                                applied_at text not null default(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                                            );
                                            """;

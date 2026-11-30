@@ -62,7 +62,7 @@ public class SqlManagerTests
         manager.EnsureMigrationHistoryTable();
 
         // act
-        ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+        ExecuteNonQuery(connection, "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')");
 
         // assert
         var executedAt = ExecuteScalar(connection, "select applied_at from __migration_history") as string;
@@ -196,7 +196,7 @@ public class SqlManagerTests
         using var connection = new SqliteConnection(ConnectionString);
         var manager = new SqlManager(connection);
         manager.EnsureMigrationHistoryTable();
-        const string sql = "insert into __migration_history (script) values ('0.1.0_Init.sql')";
+        const string sql = "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')";
         ExecuteNonQuery(connection, sql);
 
         // act
@@ -231,7 +231,7 @@ public class SqlManagerTests
         using var connection = new SqliteConnection(ConnectionString);
         var manager = new SqlManager(connection);
         manager.EnsureMigrationHistoryTable();
-        ExecuteNonQuery(connection, "insert into __migration_history (script) values ('0.1.0_Init.sql')");
+        ExecuteNonQuery(connection, "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')");
 
         // act
         manager.EnsureMigrationHistoryTable();
