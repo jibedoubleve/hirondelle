@@ -12,6 +12,7 @@ internal class SqlManager
                                            create table {TableName} (
                                                script     text primary key,
                                                sha256     text not null,
+                                               content    text not null,
                                                applied_at text not null default(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                                            );
                                            """;
