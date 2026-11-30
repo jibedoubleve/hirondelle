@@ -1,4 +1,5 @@
 using Hirondelle.Scripts;
+using Microsoft.Extensions.Logging;
 
 namespace Hirondelle.Journal;
 
@@ -7,12 +8,17 @@ internal class JournalValidator
     #region Fields
 
     private readonly IEnumerable<JournalEntry> _journal;
+    private readonly ILogger<JournalValidator> _logger;
 
     #endregion
 
     #region Constructors
 
-    public JournalValidator(IEnumerable<JournalEntry> journal) => _journal = journal;
+    public JournalValidator(IEnumerable<JournalEntry> journal, ILoggerFactory factory)
+    {
+        _journal = journal;
+        _logger = factory.CreateLogger<JournalValidator>();
+    }
 
     #endregion
 
@@ -30,6 +36,7 @@ internal class JournalValidator
                     ValidationErrorKind.MissingResource,
                     $"Script '{journalEntry.Script}' is missing after it was applied..."
                 ));
+                _logger.LogWarning("Script '{Script}' is missing after it was applied", journalEntry.Script);
                 continue;
             }
 
@@ -40,6 +47,7 @@ internal class JournalValidator
                     ValidationErrorKind.HashMismatch,
                     $"Script '{journalEntry.Script}' has been modified after it was applied..."
                 ));
+                _logger.LogWarning("Script '{Script}' has been modified after it was applied", journalEntry.Script);
             }
         }
     }
@@ -50,11 +58,18 @@ internal class JournalValidator
         var applied = _journal.Select(e => e.Script).ToHashSet();
         var err = scripts.Where(s => !applied.Contains(s.Info.FileName))
                          .Where(script => script.Info.Version < maxVersion)
-                         .Select(script => new ValidationError(
-                             script.Info.FileName,
-                             ValidationErrorKind.VersionBelowLatest,
-                             $"Script '{script.Info.FileName}' has a lower version than the latest applied script..."
-                         ));
+                         .Select(script => {
+                                 _logger.LogWarning(
+                                     "Script '{FileName}' has a lower version than the latest applied script",
+                                     script.Info.FileName);
+                                 return new ValidationError(
+                                     script.Info.FileName,
+                                     ValidationErrorKind.VersionBelowLatest,
+                                     $"Script '{script.Info.FileName}' has a lower version than the latest applied script..."
+                                 );
+                             }
+                         ).ToList();
+
         errors.AddRange(err);
     }
 

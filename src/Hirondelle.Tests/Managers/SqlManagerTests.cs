@@ -3,6 +3,8 @@ using Hirondelle.Journal;
 using Hirondelle.Managers;
 using Hirondelle.Scripts;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using Shouldly;
 using Xunit;
 
@@ -58,7 +60,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
         // act
@@ -75,7 +77,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
         // act
@@ -92,7 +94,7 @@ public class SqlManagerTests
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act
         manager.EnsureMigrationHistoryTable();
@@ -108,7 +110,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         connection.State.ShouldBe(ConnectionState.Closed);
 
         // act
@@ -123,7 +125,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         var script = new Script("0.1.0_Init.sql", "create table t (id integer);");
         InsertJournal(connection, "0.1.0_Init.sql", script.Hash);
@@ -140,7 +142,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         InsertJournal(connection, "0.1.0_Init.sql", "hash-1");
         InsertJournal(connection, "0.2.0_Users.sql", "hash-2");
@@ -165,7 +167,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
         // act
@@ -180,7 +182,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act
         manager.EnsureMigrationHistoryTable();
@@ -194,7 +196,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         const string sql = "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')";
         ExecuteNonQuery(connection, sql);
@@ -211,7 +213,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
         // act
@@ -229,7 +231,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         ExecuteNonQuery(connection, "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')");
 
@@ -246,7 +248,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         connection.Open();
         ExecuteNonQuery(connection, "create table __migration_history (id integer primary key)");
@@ -266,7 +268,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
-        var manager = new SqlManager(connection);
+        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act
         manager.EnsureMigrationHistoryTable();
