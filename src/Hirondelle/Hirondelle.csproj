@@ -12,10 +12,12 @@
     </ItemGroup>
 
     <ItemGroup>
-        <None Include="build\Hirondelle.targets" Pack="true" PackagePath="build\;buildTransitive\" />
+        <None Include="build\Hirondelle.targets" Pack="true" PackagePath="build\;buildTransitive\"/>
     </ItemGroup>
 
     <ItemGroup>
-      <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0"/>
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.0"/>
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.0"/>
     </ItemGroup>
 </Project>

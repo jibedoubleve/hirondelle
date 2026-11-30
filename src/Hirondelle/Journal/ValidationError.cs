@@ -1,3 +1,3 @@
 namespace Hirondelle.Journal;
 
-internal record ValidationError(string Script, ValidationErrorKind Kind, string Message);
+public record ValidationError(string Script, ValidationErrorKind Kind, string Message);

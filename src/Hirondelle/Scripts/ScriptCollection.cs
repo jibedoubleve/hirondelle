@@ -2,7 +2,7 @@ using System.Collections;
 
 namespace Hirondelle.Scripts;
 
-internal sealed class ScriptCollection : IEnumerable<Script>
+internal sealed class ScriptCollection : IReadOnlyCollection<Script>
 {
     #region Fields
 

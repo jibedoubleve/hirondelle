@@ -1,5 +1,6 @@
 using System.Data;
 using Hirondelle.Journal;
+using Microsoft.Extensions.Logging;
 
 namespace Hirondelle.Managers;
 
@@ -18,12 +19,17 @@ internal class SqlManager
     private const string TableName = "__migration_history";
 
     private readonly IDbConnection _connection;
+    private readonly ILogger<SqlManager> _logger;
 
     #endregion
 
     #region Constructors
 
-    public SqlManager(IDbConnection connection) => _connection = connection;
+    public SqlManager(IDbConnection connection, ILoggerFactory loggerFactory)
+    {
+        _connection = connection;
+        _logger =  loggerFactory.CreateLogger<SqlManager>();
+    }
 
     #endregion
 
@@ -50,6 +56,7 @@ internal class SqlManager
     {
         if (TableExists()) { return; }
 
+        _logger.LogInformation("Creating migration history table.");
         using var command = _connection.CreateCommand();
         command.CommandText = CreateTableSql;
         command.ExecuteNonQuery();
