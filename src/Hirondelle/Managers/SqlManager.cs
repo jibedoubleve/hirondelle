@@ -75,7 +75,12 @@ internal class SqlManager
         _logger.LogInformation("Creating migration history table.");
         using var command = _dbConnection.CreateCommand();
         command.CommandText = CreateTableSql;
-        command.ExecuteNonQuery();
+
+        try { command.ExecuteNonQuery(); }
+        catch (SqliteException ex) when (TableExists())
+        {
+            throw new MigrationConcurrencyException(ex);
+        }
     }
 
     public void ExecuteScript(Script script)
@@ -93,6 +98,12 @@ internal class SqlManager
         catch (Exception ex)
         {
             tx.Rollback();
+            
+            if (ReadJournal().Any(e => e.FileName == script.Info.FileName))
+            {
+                throw new MigrationConcurrencyException(script.Info.FileName, ex);
+            }
+
             _logger.LogError(ex,
                 "An error occured while migrating the database. Rolled back the changes of script '{Script}'",
                 script.Info.FileName
