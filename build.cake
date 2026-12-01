@@ -9,6 +9,8 @@ var target        = Argument("target", "Default");
 var configuration = Argument("configuration", "Release");
 var solution      = "./Hirondelle.slnx";
 var repoName      = "Hirondelle";
+var library       = "./src/Hirondelle/Hirondelle.csproj";
+var artifacts     = MakeAbsolute(Directory("./artifacts"));
 
 GitVersion gitVersion = null;
 
@@ -100,6 +102,34 @@ Task("Coverage")
     Information("Coverage report: {0}", reportDirectory.CombineWithFilePath("index.html"));
 });
 
+// Packs the library (.nupkg + .snupkg) into ./artifacts with the version computed by GitVersion,
+// then checks the package content. Nothing is published.
+Task("Pack")
+    .IsDependentOn("Build")
+    .Does(() =>
+{
+    CleanDirectory(artifacts);
+
+    DotNetPack(library, new DotNetPackSettings
+    {
+        Configuration   = configuration,
+        NoBuild         = true,
+        NoRestore       = true,
+        OutputDirectory = artifacts,
+        MSBuildSettings = new DotNetMSBuildSettings()
+            .WithProperty("PackageVersion", gitVersion.NuGetVersion)
+    });
+
+    var package = GetFiles($"{artifacts}/*.nupkg").Single();
+    CheckPackageContent(package);
+    Information("Package: {0}", package);
+});
+
+// Run by the CI: tests with coverage, then the package. Build runs once.
+Task("CI")
+    .IsDependentOn("Coverage")
+    .IsDependentOn("Pack");
+
 // Creates (or updates) the draft pre-release of the milestone named after the next version.
 // Run by the CI after each push on master; the final release is published manually on GitHub.
 Task("Release-Draft")
@@ -130,6 +160,36 @@ Task("Release-Draft")
 Task("Default").IsDependentOn("Test");
 
 RunTarget(target);
+
+// NuGet only imports a .targets named after the package id: if the package is renamed without
+// renaming the file, the consumer's scripts silently stop being embedded. The id is read from
+// the .nuspec inside the package, so the check follows any rename.
+void CheckPackageContent(FilePath package)
+{
+    using var zip = System.IO.Compression.ZipFile.OpenRead(package.FullPath);
+
+    var nuspec = zip.Entries.Single(e => e.FullName.EndsWith(".nuspec") && !e.FullName.Contains('/'));
+    string packageId;
+    using (var stream = nuspec.Open())
+    {
+        var document = System.Xml.Linq.XDocument.Load(stream);
+        packageId = document.Descendants().First(e => e.Name.LocalName == "id").Value;
+    }
+
+    var expected = new[] { $"build/{packageId}.targets", $"buildTransitive/{packageId}.targets" };
+    var missing  = expected
+        .Where(path => !zip.Entries.Any(e => string.Equals(e.FullName, path, StringComparison.OrdinalIgnoreCase)))
+        .ToArray();
+
+    if (missing.Any())
+    {
+        throw new CakeException(
+            $"Package '{packageId}' is missing {string.Join(", ", missing)}: " +
+            "NuGet only imports a .targets named after the package id.");
+    }
+
+    Information("Package content checked: {0}", string.Join(", ", expected));
+}
 
 // A commit that does not belong to a planned version (e.g. tooling) has no milestone:
 // in that case the release draft is skipped instead of failing the build.
