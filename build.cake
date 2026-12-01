@@ -36,7 +36,7 @@ Setup(ctx =>
     Information("AssemblySemVer     Version: {0}", gitVersion.AssemblySemVer);
     Information("AssemblySemFileVer Version: {0}", gitVersion.AssemblySemFileVer);
     Information("MajorMinorPatch    Version: {0}", gitVersion.MajorMinorPatch);
-    Information("NuGet              Version: {0}", gitVersion.NuGetVersion);
+    Information("Package            Version: {0}", gitVersion.SemVer);
 });
 
 Task("Clean")
@@ -117,7 +117,9 @@ Task("Pack")
         NoRestore       = true,
         OutputDirectory = artifacts,
         MSBuildSettings = new DotNetMSBuildSettings()
-            .WithProperty("PackageVersion", gitVersion.NuGetVersion)
+            // SemVer (0.4.0-beta.3), not NuGetVersion: GitVersion's NuGetVersion is the legacy
+            // NuGet v1 format (0.4.0-beta0003), useless since NuGet supports SemVer 2.0.
+            .WithProperty("PackageVersion", gitVersion.SemVer)
     });
 
     var package = GetFiles($"{artifacts}/*.nupkg").Single();
@@ -158,6 +160,48 @@ Task("Release-Draft")
         // cannot have) for a release targeting a SHA that modifies a workflow file.
         // The tag is created on the head of the branch when the release is published.
         TargetCommitish = releaseBranch
+    });
+});
+
+// Pushes the package (.nupkg, and the .snupkg next to it) to nuget.org.
+// Run by the publish workflow when a GitHub release is published, on the commit of its tag.
+// A published version can never be replaced (only unlisted): nothing is pushed unless the
+// package version is exactly the release tag, and the GitHub pre-release flag agrees with it.
+Task("Publish")
+    .IsDependentOn("Test")
+    .IsDependentOn("Pack")
+    .Does(() =>
+{
+    var apiKey = EnvironmentVariable("NUGET_API_KEY")
+        ?? throw new CakeException("NUGET_API_KEY is required to publish the package.");
+    var tag = EnvironmentVariable("RELEASE_TAG")
+        ?? throw new CakeException("RELEASE_TAG is required to publish the package.");
+    var isPrerelease = EnvironmentVariable("RELEASE_PRERELEASE") == "true";
+
+    var version = gitVersion.SemVer;
+    if (version != tag.TrimStart('v', 'V'))
+    {
+        throw new CakeException(
+            $"The package version '{version}' is not the release tag '{tag}': nothing is published.");
+    }
+
+    var hasLabel = version.Contains('-');
+    if (hasLabel != isPrerelease)
+    {
+        throw new CakeException(isPrerelease
+            ? $"The release is a pre-release but its tag '{tag}' has no label (e.g. {tag}-rc.1): it would be published as a stable version."
+            : $"The release is final but its tag '{tag}' has a label: untick 'pre-release' only for a X.Y.Z tag.");
+    }
+
+    var package = GetFiles($"{artifacts}/*.nupkg").Single();
+    Information("Publishing {0} to nuget.org", package.GetFilename());
+
+    DotNetNuGetPush(package, new DotNetNuGetPushSettings
+    {
+        Source        = "https://api.nuget.org/v3/index.json",
+        ApiKey        = apiKey,
+        // Re-running the workflow after a successful push must not fail on the existing version.
+        SkipDuplicate = true
     });
 });
 
