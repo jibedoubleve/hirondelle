@@ -330,6 +330,30 @@ public sealed class MigrationManagerTests : IDisposable
         applied.ShouldBe(["0.2.0_add_email.sql", "1.0.0_seed_users.sql"]);
     }
 
+    [Fact]
+    public void When_scripts_are_applied_Then_they_are_returned_in_version_order()
+    {
+        // arrange
+        // Resource names sort as 0.10.0, 0.9.0, SubDir\0.9.5: the version order differs
+        const string orderedPrefix = @"Hirondelle\Migrations\Ordered";
+
+        // act
+        var applied = Migrate(orderedPrefix);
+
+        // assert
+        applied.ShouldBe(["0.9.0_create_first.sql", "0.9.5_create_second.sql", "0.10.0_create_third.sql"]);
+    }
+
+    [Fact]
+    public void When_scripts_are_applied_Then_returned_scripts_match_the_journal()
+    {
+        // arrange & act
+        var applied = Migrate();
+
+        // assert
+        applied.ShouldBe(ReadJournal().Select(e => e.Script), ignoreOrder: true);
+    }
+
     #endregion
 
     #region Failure
