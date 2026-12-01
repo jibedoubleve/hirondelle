@@ -73,22 +73,18 @@ Versions `0.x` are initial development: they follow the milestones and the publi
 
 ## Documentation
 
-Functional documentation lives in [`/doc`](doc):
-
-| File | Content |
-|------|---------|
-| [`doc/analyse.md`](doc/analyse.md) | Analysis of the API and of the supported migration scripts |
+The [README](README.md) is the only functional documentation (what the library does and how to use it). Tooling and process documentation belong in this file.
 
 Rules:
 
-- A feature must be described in `/doc` before or while it is implemented. If an issue changes the expected behaviour, update the documentation in the same branch.
-- `/doc` is reserved for **functional** documentation (what the library does). Tooling and process documentation belong in this file.
-- The documentation and the issue are the reference used to decide which scenarios must be tested.
+- On `master`, the code is the reference: when the README contradicts it, the README is fixed.
+- On an `issue/N` branch, the issue and the README describe the intended behaviour. A change of behaviour updates the README in the same branch, and any divergence between them and the code is fixed before the merge.
+- The issue and the README are the reference used to decide which scenarios must be tested.
 
 ## Tests
 
 - Tests live in `src/Hirondelle.Tests` and use [xUnit v3](https://xunit.net/) and [Shouldly](https://docs.shouldly.org/).
-- Every scenario described in the issue or in `/doc` (nominal cases, edge cases, error cases) should be covered by a test.
+- Every scenario described in the issue or in the README (nominal cases, edge cases, error cases) should be covered by a test.
 
 ## AI tooling (Claude Code)
 
@@ -99,7 +95,7 @@ They are available both in the terminal (`claude`) and in Rider through the Clau
 
 | Skill | Usage | What it does |
 |-------|-------|--------------|
-| `check-tests` | `/check-tests [write]` | Checks that the tests cover every scenario of the GitHub issue of the current `issue/N` branch and of the documentation in `/doc`. Reports the coverage, then offers to write the missing tests (or writes them directly with `write`). |
+| `check-tests` | `/check-tests [write]` | Checks that the tests cover every scenario of the GitHub issue of the current `issue/N` branch and of the README. Reports the coverage, then offers to write the missing tests (or writes them directly with `write`). |
 
 ### Using a skill
 
