@@ -10,15 +10,18 @@ using Xunit;
 
 namespace Hirondelle.Tests;
 
-public class SqliteMigratorTests : IDisposable
+public sealed class SqliteMigratorTests : IDisposable
 {
     #region Fields
 
-    private const string Prefix = @"Hirondelle\Migrations\Valid";
+    // 0.1.0 creates 'users', 0.2.0 adds the 'email' column, 1.0.0 inserts one user
+    private const string ExecutablePrefix = @"Hirondelle\Migrations\Executable";
+
+    // 0.1.0 creates 'users', 0.2.0 inserts a user then fails, 0.3.0 creates 'orders'
+    private const string FailingPrefix = @"Hirondelle\Migrations\Failing";
 
     private readonly SqliteConnection _connection;
     private readonly SqliteMigrator _migrator;
-    private readonly IReadOnlyList<Script> _scripts;
 
     #endregion
 
@@ -31,7 +34,6 @@ public class SqliteMigratorTests : IDisposable
         _connection.Open();
 
         _migrator = new SqliteMigrator(Substitute.For<ILoggerFactory>());
-        _scripts = [.. ScriptManager.Fetch(Assembly.GetExecutingAssembly(), Prefix)];
     }
 
     #endregion
@@ -40,12 +42,26 @@ public class SqliteMigratorTests : IDisposable
 
     private void Apply(string fileName, string? hash = null)
     {
-        var script = _scripts.Single(s => s.Info.FileName == fileName);
+        var script = Scripts(ExecutablePrefix).Single(s => s.Info.FileName == fileName);
         InsertJournal(fileName, hash ?? script.Hash);
     }
 
     private void EnsureTable() =>
         new SqlManager(_connection, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
+
+    private void ExecuteNonQuery(string sql)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private object? ExecuteScalar(string sql)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
 
     private void InsertJournal(string script, string hash)
     {
@@ -58,22 +74,40 @@ public class SqliteMigratorTests : IDisposable
         command.ExecuteNonQuery();
     }
 
-    private long JournalCount()
+    private long JournalCount() => (long)ExecuteScalar("select count(*) from __migration_history")!;
+
+    private List<(string Script, string Hash, string Content)> ReadJournal()
     {
         using var command = _connection.CreateCommand();
-        command.CommandText = "select count(*) from __migration_history";
-        return (long)command.ExecuteScalar()!;
+        command.CommandText = "select script, sha256, content from __migration_history";
+        using var reader = command.ExecuteReader();
+
+        var rows = new List<(string, string, string)>();
+        while (reader.Read()) { rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2))); }
+
+        return rows;
     }
 
-    private void Migrate() => _migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), Prefix);
+    private void Migrate(string prefix = ExecutablePrefix) =>
+        _migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), prefix);
+
+    private static IReadOnlyList<Script> Scripts(string prefix) =>
+        [.. ScriptManager.Fetch(Assembly.GetExecutingAssembly(), prefix)];
+
+    private bool TableExists(string table) =>
+        (long)ExecuteScalar($"select count(*) from sqlite_schema where type = 'table' and name = '{table}'")! == 1;
 
     public void Dispose() => _connection.Dispose();
+
+    #endregion
+
+    #region Validation
 
     [Fact]
     public void When_database_is_new_Then_no_exception_is_thrown()
     {
         // arrange & act
-        var act = Migrate;
+        var act = () => Migrate();
 
         // assert
         act.ShouldNotThrow();
@@ -86,19 +120,20 @@ public class SqliteMigratorTests : IDisposable
         Migrate();
 
         // assert
-        JournalCount().ShouldBe(0);
+        TableExists("__migration_history").ShouldBeTrue();
     }
 
     [Fact]
-    public void When_journal_matches_resources_Then_no_exception_is_thrown()
+    public void When_every_script_is_already_applied_Then_no_exception_is_thrown()
     {
         // arrange
         EnsureTable();
-        Apply("0.1.0_First_DDL.sql");
-        Apply("0.1.1_Fix_DDL.sql");
+        Apply("0.1.0_create_users.sql");
+        Apply("0.2.0_add_email.sql");
+        Apply("1.0.0_seed_users.sql");
 
         // act
-        var act = Migrate;
+        var act = () => Migrate();
 
         // assert
         act.ShouldNotThrow();
@@ -109,14 +144,14 @@ public class SqliteMigratorTests : IDisposable
     {
         // arrange
         EnsureTable();
-        Apply("0.1.0_First_DDL.sql", hash: "not-the-real-hash");
+        Apply("0.1.0_create_users.sql", hash: "not-the-real-hash");
 
         // act
-        var ex = Should.Throw<MigrationValidationException>(Migrate);
+        var ex = Should.Throw<MigrationValidationException>(() => Migrate());
 
         // assert
         var error = ex.Errors.ShouldHaveSingleItem();
-        error.Script.ShouldBe("0.1.0_First_DDL.sql");
+        error.Script.ShouldBe("0.1.0_create_users.sql");
         error.Kind.ShouldBe(ValidationErrorKind.HashMismatch);
     }
 
@@ -128,7 +163,7 @@ public class SqliteMigratorTests : IDisposable
         InsertJournal("0.0.1_Removed.sql", "some-hash");
 
         // act
-        var ex = Should.Throw<MigrationValidationException>(Migrate);
+        var ex = Should.Throw<MigrationValidationException>(() => Migrate());
 
         // assert
         var error = ex.Errors.ShouldHaveSingleItem();
@@ -141,17 +176,15 @@ public class SqliteMigratorTests : IDisposable
     {
         // arrange
         EnsureTable();
-        Apply("0.1.0_First_DDL.sql");
-        Apply("0.1.1_Fix_DDL.sql");
-        Apply("1.0.0_Add-feature.sql");
-        Apply("1.0.0.1_fix-feature.sql"); // 0.1.8_First_DDL.sql stays pending
+        Apply("0.1.0_create_users.sql");
+        Apply("1.0.0_seed_users.sql"); // 0.2.0_add_email.sql stays pending
 
         // act
-        var ex = Should.Throw<MigrationValidationException>(Migrate);
+        var ex = Should.Throw<MigrationValidationException>(() => Migrate());
 
         // assert
         var error = ex.Errors.ShouldHaveSingleItem();
-        error.Script.ShouldBe("0.1.8_First_DDL.sql");
+        error.Script.ShouldBe("0.2.0_add_email.sql");
         error.Kind.ShouldBe(ValidationErrorKind.VersionBelowLatest);
     }
 
@@ -160,38 +193,158 @@ public class SqliteMigratorTests : IDisposable
     {
         // arrange
         EnsureTable();
-        Apply("0.1.0_First_DDL.sql", hash: "not-the-real-hash");
+        Apply("0.1.0_create_users.sql", hash: "not-the-real-hash");
         InsertJournal("0.0.1_Removed.sql", "some-hash");
-        Apply("1.0.0_Add-feature.sql"); // 0.1.1 and 0.1.8 stay pending with a lower version
+        Apply("1.0.0_seed_users.sql"); // 0.2.0_add_email.sql stays pending with a lower version
 
         // act
-        var ex = Should.Throw<MigrationValidationException>(Migrate);
+        var ex = Should.Throw<MigrationValidationException>(() => Migrate());
 
         // assert
         ex.Errors.Select(e => (e.Script, e.Kind))
           .ShouldBe(
               [
-                  ("0.1.0_First_DDL.sql", ValidationErrorKind.HashMismatch),
+                  ("0.1.0_create_users.sql", ValidationErrorKind.HashMismatch),
                   ("0.0.1_Removed.sql", ValidationErrorKind.MissingResource),
-                  ("0.1.1_Fix_DDL.sql", ValidationErrorKind.VersionBelowLatest),
-                  ("0.1.8_First_DDL.sql", ValidationErrorKind.VersionBelowLatest)
+                  ("0.2.0_add_email.sql", ValidationErrorKind.VersionBelowLatest)
               ],
               ignoreOrder: true
           );
     }
 
     [Fact]
-    public void When_validation_fails_Then_journal_is_left_untouched()
+    public void When_validation_fails_Then_no_script_is_executed()
     {
         // arrange
         EnsureTable();
-        Apply("0.1.0_First_DDL.sql", hash: "not-the-real-hash");
+        Apply("0.1.0_create_users.sql", hash: "not-the-real-hash");
 
         // act
-        Should.Throw<MigrationValidationException>(Migrate);
+        Should.Throw<MigrationValidationException>(() => Migrate());
 
         // assert
         JournalCount().ShouldBe(1);
+        TableExists("users").ShouldBeFalse();
+    }
+
+    #endregion
+
+    #region Execution
+
+    [Fact]
+    public void When_database_is_new_Then_every_script_is_executed()
+    {
+        // arrange & act
+        Migrate();
+
+        // assert
+        TableExists("users").ShouldBeTrue();
+        ExecuteScalar("select email from users where name = 'alice'").ShouldBe("alice@example.com");
+    }
+
+    [Fact]
+    public void When_scripts_are_executed_Then_each_one_is_written_in_the_journal()
+    {
+        // arrange
+        var scripts = Scripts(ExecutablePrefix);
+
+        // act
+        Migrate();
+
+        // assert
+        ReadJournal().ShouldBe(
+            scripts.Select(s => (s.Info.FileName, s.Hash, s.Sql)),
+            ignoreOrder: true
+        );
+    }
+
+    [Fact]
+    public void When_some_scripts_are_already_applied_Then_only_pending_scripts_are_executed()
+    {
+        // arrange
+        EnsureTable();
+        // 0.1.0 is applied by hand: running it again would fail as 'users' already exists
+        ExecuteNonQuery("create table users (id integer primary key, name text not null);");
+        Apply("0.1.0_create_users.sql");
+
+        // act
+        var act = () => Migrate();
+
+        // assert
+        act.ShouldNotThrow();
+        JournalCount().ShouldBe(3);
+        ExecuteScalar("select count(*) from users").ShouldBe(1L);
+    }
+
+    [Fact]
+    public void When_migration_runs_twice_Then_second_run_executes_nothing()
+    {
+        // arrange
+        Migrate();
+
+        // act
+        var act = () => Migrate();
+
+        // assert
+        act.ShouldNotThrow();
+        JournalCount().ShouldBe(3);
+        ExecuteScalar("select count(*) from users").ShouldBe(1L); // seed not executed twice
+    }
+
+    #endregion
+
+    #region Failure
+
+    [Fact]
+    public void When_a_script_fails_Then_exception_is_thrown()
+    {
+        // arrange & act
+        var act = () => Migrate(FailingPrefix);
+
+        // assert
+        act.ShouldThrow<SqliteException>();
+    }
+
+    [Fact]
+    public void When_a_script_fails_Then_its_changes_are_rolled_back()
+    {
+        // arrange & act
+        Should.Throw<Exception>(() => Migrate(FailingPrefix));
+
+        // assert
+        // The first statement of 0.2.0_broken.sql succeeded before the second one failed
+        ExecuteScalar("select count(*) from users").ShouldBe(0L);
+    }
+
+    [Fact]
+    public void When_a_script_fails_Then_it_is_not_written_in_the_journal()
+    {
+        // arrange & act
+        Should.Throw<Exception>(() => Migrate(FailingPrefix));
+
+        // assert
+        ReadJournal().Select(r => r.Script).ShouldNotContain("0.2.0_broken.sql");
+    }
+
+    [Fact]
+    public void When_a_script_fails_Then_scripts_applied_before_are_kept()
+    {
+        // arrange & act
+        Should.Throw<Exception>(() => Migrate(FailingPrefix));
+
+        // assert
+        TableExists("users").ShouldBeTrue();
+        ReadJournal().Select(r => r.Script).ShouldBe(["0.1.0_create_users.sql"]);
+    }
+
+    [Fact]
+    public void When_a_script_fails_Then_following_scripts_are_not_executed()
+    {
+        // arrange & act
+        Should.Throw<Exception>(() => Migrate(FailingPrefix));
+
+        // assert
+        TableExists("orders").ShouldBeFalse();
     }
 
     #endregion
