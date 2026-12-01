@@ -1,5 +1,7 @@
 using System.Data;
 using Hirondelle.Journal;
+using Hirondelle.Scripts;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace Hirondelle.Managers;
@@ -19,34 +21,47 @@ internal class SqlManager
 
     private const string TableName = "__migration_history";
 
-    private readonly IDbConnection _connection;
+    private readonly IDbConnection _dbConnection;
     private readonly ILogger<SqlManager> _logger;
 
     #endregion
 
     #region Constructors
 
-    public SqlManager(IDbConnection connection, ILoggerFactory loggerFactory)
+    public SqlManager(IDbConnection dbConnection, ILoggerFactory loggerFactory)
     {
-        _connection = connection;
-        _logger =  loggerFactory.CreateLogger<SqlManager>();
+        _dbConnection = dbConnection;
+        _logger = loggerFactory.CreateLogger<SqlManager>();
     }
 
     #endregion
 
     #region Methods
 
+    private void AddInJournal(IDbTransaction tx, Script script)
+    {
+        const string sql = $"insert into {TableName} (script, sha256, content) values (@script, @sha256, @content);";
+        using var cmd = _dbConnection.CreateCommand();
+
+        cmd.CommandText = sql;
+        cmd.Transaction = tx;
+        cmd.Parameters.Add(new SqliteParameter("@script", script.Info.FileName));
+        cmd.Parameters.Add(new SqliteParameter("@sha256", script.Hash));
+        cmd.Parameters.Add(new SqliteParameter("@content", script.Sql));
+        cmd.ExecuteNonQuery();
+    }
+
     private bool TableExists()
     {
         const string checkTableSql =
             $"select count(*) from sqlite_schema where type = 'table' and name = '{TableName}';";
 
-        if (_connection.State != ConnectionState.Open)
+        if (_dbConnection.State != ConnectionState.Open)
         {
-            _connection.Open();
+            _dbConnection.Open();
         }
 
-        using var command = _connection.CreateCommand();
+        using var command = _dbConnection.CreateCommand();
         command.CommandText = checkTableSql;
         var count = command.ExecuteScalar() as long?;
 
@@ -58,20 +73,43 @@ internal class SqlManager
         if (TableExists()) { return; }
 
         _logger.LogInformation("Creating migration history table.");
-        using var command = _connection.CreateCommand();
+        using var command = _dbConnection.CreateCommand();
         command.CommandText = CreateTableSql;
         command.ExecuteNonQuery();
+    }
+
+    public void ExecuteScript(Script script)
+    {
+        using var tx = _dbConnection.BeginTransaction();
+        try
+        {
+            using var cmd = _dbConnection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = script.Sql;
+            cmd.ExecuteNonQuery();
+            AddInJournal(tx, script);
+            tx.Commit();
+        }
+        catch (Exception ex)
+        {
+            tx.Rollback();
+            _logger.LogError(ex,
+                "An error occured while migrating the database. Rolled back the changes of script '{Script}'",
+                script.Info.FileName
+            );
+            throw;
+        }
     }
 
     public IReadOnlyCollection<JournalEntry> ReadJournal()
     {
         const string sql = $"select script, sha256 from {TableName}";
-        if (_connection.State != ConnectionState.Open)
+        if (_dbConnection.State != ConnectionState.Open)
         {
-            _connection.Open();
+            _dbConnection.Open();
         }
 
-        using var cmd = _connection.CreateCommand();
+        using var cmd = _dbConnection.CreateCommand();
         cmd.CommandText = sql;
         using var reader = cmd.ExecuteReader();
         var entries = new List<JournalEntry>();

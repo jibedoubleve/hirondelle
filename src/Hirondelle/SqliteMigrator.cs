@@ -44,12 +44,22 @@ public class SqliteMigrator : IMigrator
             throw new MigrationValidationException(errors);
         }
 
+        var pending = scripts.ExceptBy(
+            journal.Select(e => e.FileName),
+            s => s.Info.FileName
+        ).ToList();
+
         _logger.LogInformation(
             "Found {ScriptCount} scripts, {AppliedCount}  applied and {WaitingCount} awaiting.",
             scripts.Count,
             journal.Count,
-            scripts.Count - journal.Count
+            pending.Count
         );
+
+        foreach (var script in pending)
+        {
+            sqlManager.ExecuteScript(script);
+        }
     }
 
     #endregion
