@@ -139,6 +139,7 @@ Task("Release-Draft")
         ?? throw new CakeException("GITHUB_TOKEN is required to create the release draft.");
     var repository = (EnvironmentVariable("GITHUB_REPOSITORY") ?? "jibedoubleve/hirondelle").Split('/');
     var milestone  = gitVersion.MajorMinorPatch;
+    var releaseBranch = "master";
 
     if (!MilestoneExists(token, repository[0], repository[1], milestone))
     {
@@ -146,14 +147,17 @@ Task("Release-Draft")
         return;
     }
 
-    Information("Draft pre-release {0} for commit {1}", milestone, gitVersion.Sha);
+    Information("Draft pre-release {0} targeting {1} (built from {2})", milestone, releaseBranch, gitVersion.Sha);
 
     GitReleaseManagerCreate(token, repository[0], repository[1], new GitReleaseManagerCreateSettings
     {
         Milestone       = milestone,
         Name            = milestone,
         Prerelease      = true,
-        TargetCommitish = gitVersion.Sha
+        // A branch, not the SHA: GitHub requires the 'workflows' permission (which GITHUB_TOKEN
+        // cannot have) for a release targeting a SHA that modifies a workflow file.
+        // The tag is created on the head of the branch when the release is published.
+        TargetCommitish = releaseBranch
     });
 });
 
