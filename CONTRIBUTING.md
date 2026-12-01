@@ -67,7 +67,10 @@ Publishing the release triggers the [publish workflow](.github/workflows/publish
 - the package version computed by GitVersion is exactly the tag;
 - the *pre-release* box agrees with the tag: a final release has a `X.Y.Z` tag, a pre-release a labelled tag such as `X.Y.Z-rc.1` (published as a NuGet pre-release version).
 
-The workflow needs the `NUGET_API_KEY` repository secret: an API key created on nuget.org with the *Push* scope, limited to the `Hirondelle` package.
+The workflow authenticates with [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing): no API key is stored. The `NuGet/login` action exchanges the GitHub OIDC token of the run for a nuget.org API key valid for one hour. It needs:
+
+- a Trusted Publishing policy on nuget.org (*username → Trusted Publishing*): repository owner `jibedoubleve`, repository `hirondelle`, workflow file `publish.yml`, no environment, scoped to the `Hirondelle` package. A new policy may only be active for 7 days until its first publish: create it, or restart its window, shortly before the release;
+- the `NUGET_USER` repository secret: the nuget.org profile name of the policy owner (not the email address).
 
 Versions `0.x` are initial development: they follow the milestones and the public API may still change between minor versions.
 
