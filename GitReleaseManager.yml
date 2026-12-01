@@ -5,7 +5,11 @@
 default-branch: master
 
 create:
-  include-footer: false            # no NuGet package yet
+  include-footer: true
+  footer-heading: Package
+  footer-content: The package is available on [NuGet](https://www.nuget.org/packages/Hirondelle/{milestone}).
+  footer-includes-milestone: true
+  milestone-replace-text: '{milestone}'
   include-sha-section: false
   allow-update-to-published: false # a published release is never rewritten by the CI
 

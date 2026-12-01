@@ -60,9 +60,16 @@ After each merge on `master`, once the build and the tests pass, the CI creates 
   | `documentation` | Documentation |
   | `build`, `duplicate`, `invalid`, `wontfix`, `question` | excluded from the notes |
 
-To publish a final release, open the draft on GitHub, check the tag (`X.Y.Z`), untick *pre-release* and publish it. GitHub creates the tag on `master`, and the next commits are versioned from it.
+To publish a final release, check that the last CI run on `master` passed, then open the draft on GitHub, check the tag (`X.Y.Z`), untick *pre-release* and publish it. GitHub creates the tag on the head of `master`, and the next commits are versioned from it.
 
-Versions `0.x` are initial development: they follow the milestones and are not meant to be usable before the first NuGet package.
+Publishing the release triggers the [publish workflow](.github/workflows/publish.yml) (`dotnet cake --target=Publish`): it builds and tests the tagged commit, packs it and pushes the `.nupkg` and `.snupkg` to [nuget.org](https://www.nuget.org/packages/Hirondelle). A version pushed to nuget.org can never be replaced, only unlisted, so nothing is pushed unless:
+
+- the package version computed by GitVersion is exactly the tag;
+- the *pre-release* box agrees with the tag: a final release has a `X.Y.Z` tag, a pre-release a labelled tag such as `X.Y.Z-rc.1` (published as a NuGet pre-release version).
+
+The workflow needs the `NUGET_API_KEY` repository secret: an API key created on nuget.org with the *Push* scope, limited to the `Hirondelle` package.
+
+Versions `0.x` are initial development: they follow the milestones and the public API may still change between minor versions.
 
 ## Documentation
 
