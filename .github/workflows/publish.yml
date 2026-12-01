@@ -21,6 +21,9 @@ jobs:
   publish:
     name: Publish to nuget.org
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC token exchanged for a temporary nuget.org API key (Trusted Publishing)
 
     steps:
       - name: Checkout
@@ -36,15 +39,25 @@ jobs:
       - name: Restore tools
         run: dotnet tool restore
 
+      # Trusted Publishing: no API key is stored. nuget.org checks the OIDC token against the policy
+      # (owner, repository, workflow file) and returns an API key valid for one hour.
+      - name: NuGet login (OIDC → temporary API key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }} # nuget.org profile name, not the email address
+
       # Builds, tests and packs, then checks the version against the tag before pushing.
       - name: Build, test, pack & publish
         run: dotnet cake --target=Publish
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
 
+      # Kept even when the push fails: the package can then be uploaded manually on nuget.org.
       - name: Upload NuGet package
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: nuget-package
