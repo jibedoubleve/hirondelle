@@ -41,8 +41,8 @@ jobs:
       - name: Restore tools
         run: dotnet tool restore
 
-      - name: Build, test & coverage
-        run: dotnet cake --target=Coverage
+      - name: Build, test, coverage & pack
+        run: dotnet cake --target=CI
 
       # Reads the Cobertura file filtered by ReportGenerator (generated code excluded)
       # and writes code-coverage-results.md.
@@ -72,6 +72,15 @@ jobs:
         with:
           name: coverage-report
           path: coveragereport/
+
+      - name: Upload NuGet package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nuget-package
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+          if-no-files-found: error
 
   release-draft:
     name: Release draft
