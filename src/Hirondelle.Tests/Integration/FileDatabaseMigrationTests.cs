@@ -186,7 +186,8 @@ public sealed class FileDatabaseMigrationTests : IDisposable
     // but each script runs with its journal entry in one transaction, so the data stays consistent.
 
     [CiFact]
-    public async Task When_another_instance_creates_the_journal_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
+    public async Task
+        When_another_instance_creates_the_journal_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
     {
         // arrange: another instance is migrating a new database and has not committed yet
         await using var other = Connect();
@@ -206,13 +207,16 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         ExecuteNonQuery(other, "commit;");
 
         // assert
-        await Should.ThrowAsync<SqliteException>(migration);
+        var ex = await Should.ThrowAsync<MigrationConcurrencyException>(migration);
+        ex.Script.ShouldBeNull();
+        ex.InnerException.ShouldBeOfType<SqliteException>();
         JournalCount().ShouldBe(3);
         ExecuteScalar(other, "select count(*) from users").ShouldBe(1L);
     }
 
     [CiFact]
-    public async Task When_another_instance_applies_the_scripts_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
+    public async Task
+        When_another_instance_applies_the_scripts_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
     {
         // arrange: the journal already exists, another instance is applying the scripts and has not committed yet
         await using var other = Connect();
@@ -232,8 +236,10 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
         ExecuteNonQuery(other, "commit;");
 
-        // assert
-        await Should.ThrowAsync<SqliteException>(migration);
+        // assert: the first pending script is the one that loses the race
+        var ex = await Should.ThrowAsync<MigrationConcurrencyException>(migration);
+        ex.Script.ShouldBe("0.1.0_create_users.sql");
+        ex.InnerException.ShouldBeOfType<SqliteException>();
         JournalCount().ShouldBe(3);
         ExecuteScalar(other, "select count(*) from users").ShouldBe(1L);
     }
