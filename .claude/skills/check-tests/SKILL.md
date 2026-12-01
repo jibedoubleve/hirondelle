@@ -1,6 +1,6 @@
 ---
 name: check-tests
-description: Check that the tests cover every scenario of the GitHub issue implemented on the current branch (issue/N) and of the documentation in /doc. Reports coverage, then offers to write the missing tests, or writes them directly when asked. Use when the user asks to review, check, verify or write tests for the current ticket.
+description: Check that the tests cover every scenario of the GitHub issue implemented on the current branch (issue/N) and of the documentation (README.md). Reports coverage, then offers to write the missing tests, or writes them directly when asked. Use when the user asks to review, check, verify or write tests for the current ticket.
 argument-hint: "[write]"
 ---
 
@@ -26,8 +26,9 @@ Reply to the user in the language they used when invoking this skill (e.g. if th
 
 ### 2. Check the documentation
 
-- Search `/doc` for everything related to the ticket (feature names, keywords from the issue).
+- Search `README.md` for everything related to the ticket (feature names, keywords from the issue).
 - Note for each requirement whether the documentation covers it, is silent, or contradicts the ticket. Report contradictions; do not resolve them silently.
+- Also compare the README with the code on the branch. On `master` the code is the reference; on an `issue/N` branch the issue and the README describe the intent, and divergences must be fixed before the merge. Report them; do not resolve them silently.
 
 ### 3. List the expected scenarios
 
@@ -37,7 +38,7 @@ From the ticket and the documentation, build the list of scenarios to cover:
 - edge cases (empty, null, boundaries, whitespace, casing, duplicates…);
 - error cases (invalid input, expected exceptions or error results).
 
-Each scenario must cite its source (ticket or doc file).
+Each scenario must cite its source (ticket or README section).
 
 ### 4. Verify the implementation
 
