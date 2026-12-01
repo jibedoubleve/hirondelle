@@ -1,6 +1,7 @@
 using System.Reflection;
 using Hirondelle.Managers;
 using Hirondelle.Scripts;
+using Hirondelle.Tests.Utils;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -105,7 +106,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
     #region Persistence
 
-    [Fact]
+    [CiFact]
     public void When_migration_runs_on_a_new_database_file_Then_scripts_are_persisted()
     {
         // arrange
@@ -116,7 +117,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         TableExists("users").ShouldBeTrue();
     }
 
-    [Fact]
+    [CiFact]
     public void When_database_file_is_reopened_Then_migration_applies_nothing()
     {
         // arrange
@@ -136,7 +137,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
     #region Concurrency
 
-    [Fact]
+    [CiFact]
     public async Task When_another_connection_holds_the_lock_Then_migration_waits_then_applies_its_scripts()
     {
         // arrange
@@ -161,7 +162,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         JournalCount().ShouldBe(3);
     }
 
-    [Fact]
+    [CiFact]
     public void When_another_connection_holds_the_lock_beyond_the_timeout_Then_busy_exception_is_thrown()
     {
         // arrange
@@ -181,7 +182,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         TableExists("users").ShouldBeFalse();
     }
 
-    [Fact]
+    [CiFact]
     public async Task When_another_instance_applies_the_scripts_while_migration_waits_Then_nothing_is_applied_twice()
     {
         // arrange: another instance is migrating and has not committed yet
@@ -212,7 +213,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
     #region Dependency injection
 
-    [Fact]
+    [CiFact]
     public void When_hirondelle_is_registered_Then_resolved_migrator_migrates_the_database()
     {
         // arrange
