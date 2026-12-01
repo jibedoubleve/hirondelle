@@ -7,7 +7,7 @@ public interface IMigrator
 {
     #region Methods
 
-    void Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle");
+    IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle");
 
     #endregion
 }

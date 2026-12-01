@@ -8,9 +8,9 @@ using NSubstitute;
 using Shouldly;
 using Xunit;
 
-namespace Hirondelle.Tests;
+namespace Hirondelle.Tests.Managers;
 
-public sealed class SqliteMigratorTests : IDisposable
+public sealed class MigrationManagerTests : IDisposable
 {
     #region Fields
 
@@ -21,19 +21,19 @@ public sealed class SqliteMigratorTests : IDisposable
     private const string FailingPrefix = @"Hirondelle\Migrations\Failing";
 
     private readonly SqliteConnection _connection;
-    private readonly SqliteMigrator _migrator;
+    private readonly MigrationManager _migrator;
 
     #endregion
 
     #region Constructors
 
-    public SqliteMigratorTests()
+    public MigrationManagerTests()
     {
         // In-memory database lives as long as the connection stays open
         _connection = new SqliteConnection("Data Source=:memory:");
         _connection.Open();
 
-        _migrator = new SqliteMigrator(Substitute.For<ILoggerFactory>());
+        _migrator = new MigrationManager(Substitute.For<ILoggerFactory>());
     }
 
     #endregion
@@ -88,7 +88,7 @@ public sealed class SqliteMigratorTests : IDisposable
         return rows;
     }
 
-    private void Migrate(string prefix = ExecutablePrefix) =>
+    private IEnumerable<string> Migrate(string prefix = ExecutablePrefix) =>
         _migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), prefix);
 
     private static IReadOnlyList<Script> Scripts(string prefix) =>
@@ -289,6 +289,45 @@ public sealed class SqliteMigratorTests : IDisposable
         act.ShouldNotThrow();
         JournalCount().ShouldBe(3);
         ExecuteScalar("select count(*) from users").ShouldBe(1L); // seed not executed twice
+    }
+
+    [Fact]
+    public void When_database_is_new_Then_every_applied_script_is_returned()
+    {
+        // arrange & act
+        var applied = Migrate();
+
+        // assert
+        applied.ShouldBe(["0.1.0_create_users.sql", "0.2.0_add_email.sql", "1.0.0_seed_users.sql"]);
+    }
+
+    [Fact]
+    public void When_every_script_is_already_applied_Then_no_script_is_returned()
+    {
+        // arrange
+        Migrate();
+
+        // act
+        var applied = Migrate();
+
+        // assert
+        applied.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_some_scripts_are_already_applied_Then_only_pending_scripts_are_returned()
+    {
+        // arrange
+        EnsureTable();
+        // 0.1.0 is applied by hand: running it again would fail as 'users' already exists
+        ExecuteNonQuery("create table users (id integer primary key, name text not null);");
+        Apply("0.1.0_create_users.sql");
+
+        // act
+        var applied = Migrate();
+
+        // assert
+        applied.ShouldBe(["0.2.0_add_email.sql", "1.0.0_seed_users.sql"]);
     }
 
     #endregion

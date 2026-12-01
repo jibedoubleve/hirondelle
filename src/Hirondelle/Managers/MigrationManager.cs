@@ -1,33 +1,32 @@
 using System.Data;
 using System.Reflection;
 using Hirondelle.Journal;
-using Hirondelle.Managers;
 using Microsoft.Extensions.Logging;
 
-namespace Hirondelle;
+namespace Hirondelle.Managers;
 
-public class SqliteMigrator : IMigrator
+internal class MigrationManager : IMigrator
 {
     #region Fields
 
-    private readonly ILogger<SqliteMigrator> _logger;
+    private readonly ILogger<MigrationManager> _logger;
     private readonly ILoggerFactory _loggerFactory;
 
     #endregion
 
     #region Constructors
 
-    public SqliteMigrator(ILoggerFactory loggerFactory)
+    public MigrationManager(ILoggerFactory loggerFactory)
     {
         _loggerFactory = loggerFactory;
-        _logger = loggerFactory.CreateLogger<SqliteMigrator>();
+        _logger = loggerFactory.CreateLogger<MigrationManager>();
     }
 
     #endregion
 
     #region Methods
 
-    public void Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
+    public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
     {
         var scripts = ScriptManager.Fetch(assembly, prefix);
         var sqlManager = new SqlManager(connection, _loggerFactory);
@@ -56,10 +55,15 @@ public class SqliteMigrator : IMigrator
             pending.Count
         );
 
+        var applied = new List<string>();
         foreach (var script in pending)
         {
             sqlManager.ExecuteScript(script);
+            applied.Add(script.Info.FileName);
+            _logger.LogInformation("Applied script '{Script}'", script.Info.FileName);
         }
+
+        return applied;
     }
 
     #endregion
