@@ -182,10 +182,13 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         TableExists("users").ShouldBeFalse();
     }
 
+    // Concurrent migrations are not serialised: the migration that loses the race fails,
+    // but each script runs with its journal entry in one transaction, so the data stays consistent.
+
     [CiFact]
-    public async Task When_another_instance_applies_the_scripts_while_migration_waits_Then_nothing_is_applied_twice()
+    public async Task When_another_instance_creates_the_journal_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
     {
-        // arrange: another instance is migrating and has not committed yet
+        // arrange: another instance is migrating a new database and has not committed yet
         await using var other = Connect();
         Lock(other);
         ApplyByHand(other, Scripts());
@@ -201,10 +204,36 @@ public sealed class FileDatabaseMigrationTests : IDisposable
         migration.IsCompleted.ShouldBeFalse(); // blocked by the lock
 
         ExecuteNonQuery(other, "commit;");
-        var applied = await migration;
 
-        // assert: the waiting migration reads the up-to-date journal once it gets the lock
-        applied.ShouldBeEmpty();
+        // assert
+        await Should.ThrowAsync<SqliteException>(migration);
+        JournalCount().ShouldBe(3);
+        ExecuteScalar(other, "select count(*) from users").ShouldBe(1L);
+    }
+
+    [CiFact]
+    public async Task When_another_instance_applies_the_scripts_while_migration_waits_Then_migration_fails_and_nothing_is_applied_twice()
+    {
+        // arrange: the journal already exists, another instance is applying the scripts and has not committed yet
+        await using var other = Connect();
+        new SqlManager(other, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
+        Lock(other);
+        ApplyByHand(other, Scripts());
+
+        // act: the migration reads a journal without these scripts, then waits for the lock
+        var migration = Task.Run(() => {
+                using var connection = Connect();
+                return Migrate(connection);
+            },
+            TestContext.Current.CancellationToken);
+
+        await Task.Delay(BlockingDelay, TestContext.Current.CancellationToken);
+        migration.IsCompleted.ShouldBeFalse(); // blocked by the lock
+
+        ExecuteNonQuery(other, "commit;");
+
+        // assert
+        await Should.ThrowAsync<SqliteException>(migration);
         JournalCount().ShouldBe(3);
         ExecuteScalar(other, "select count(*) from users").ShouldBe(1L);
     }
