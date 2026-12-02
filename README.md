@@ -14,7 +14,12 @@ Hirondelle applies the SQL scripts embedded in your assembly to a SQLite databas
 dotnet add package Hirondelle
 ```
 
-Hirondelle targets .NET 10 and uses [Microsoft.Data.Sqlite](https://www.nuget.org/packages/Microsoft.Data.Sqlite).
+Hirondelle targets .NET 10. It works with any ADO.NET SQLite provider and does not depend on one: your application brings its own, for example:
+
+- [Microsoft.Data.Sqlite](https://www.nuget.org/packages/Microsoft.Data.Sqlite) (`SqliteConnection`);
+- [System.Data.SQLite](https://www.nuget.org/packages/System.Data.SQLite) (`SQLiteConnection`).
+
+A connection to another database engine is rejected with a `NotSupportedException`.
 
 ## Quick start
 
@@ -52,6 +57,8 @@ var applied = migrator.Migrate(connection, typeof(Program).Assembly);
 ```
 
 `Migrate` opens the connection if it is closed, applies the pending scripts and returns the file names of the scripts applied by this call (empty when the database is up to date).
+
+With System.Data.SQLite, use `new SQLiteConnection("Data Source=app.db")` instead: the rest is the same.
 
 ## Script names
 
@@ -210,6 +217,77 @@ catch (MigrationIntegrityException ex)
 ```
 
 A foreign key that references a column which is neither a primary key nor unique is an error in the schema: SQLite reports it as `foreign key mismatch`, through the exception of the provider, and the script is rolled back.
+
+## Migrating from another tool
+
+An application that moves to Hirondelle usually has databases already migrated by its previous tool, and existing scripts in another format. The steps below come from moving an existing desktop application to Hirondelle.
+
+### Existing databases: baseline them
+
+The journal of an existing database is empty: `Migrate` alone would replay every script on a schema that already has them. `Baseline` records the scripts up to a version as applied, **without executing them**; `Migrate` then only runs the next ones.
+
+```csharp
+var assembly = typeof(Program).Assembly;
+
+// The version reached with the previous tool, null when the database is new
+// or already managed by Hirondelle (see below).
+Version? previous = ReadPreviousToolVersion(connection);
+
+if (previous is not null)
+{
+    migrator.Baseline(connection, assembly, previous);
+}
+migrator.Migrate(connection, assembly);
+```
+
+- A new database only needs `Migrate`.
+- `Baseline` records every script whose version is lower than or equal to the given version (file name, hash, content), in a single transaction, and returns their file names. The version is normalised like the script versions: `0.4` and `0.4.0` are the same.
+- A version above the latest script records all the scripts.
+- `Baseline` is only allowed on an empty journal: on a database already managed by Hirondelle, it throws an `InvalidOperationException` and records nothing. So `ReadPreviousToolVersion` must return `null` once the database has been baselined.
+
+`ReadPreviousToolVersion` depends on the previous tool: read its journal table, or the `PRAGMA user_version` it maintained. For example, with a tool that stored its version in `user_version` (`4` for version `0.4`):
+
+```csharp
+static Version? ReadPreviousToolVersion(IDbConnection connection)
+{
+    if (connection.State != ConnectionState.Open) { connection.Open(); }
+
+    using var command = connection.CreateCommand();
+
+    // Already managed by Hirondelle: nothing to baseline.
+    command.CommandText = "select count(*) from sqlite_master where type = 'table' and name = '__migration_history'";
+    if (Convert.ToInt64(command.ExecuteScalar()) > 0) { return null; }
+
+    // New database: nothing to baseline.
+    command.CommandText = "pragma user_version";
+    var version = Convert.ToInt32(command.ExecuteScalar());
+    return version == 0 ? null : new Version(0, version, 0);
+}
+```
+
+### Script names
+
+Rename the existing scripts to the Hirondelle format (see [Script names](#script-names)): the version has 3 or 4 numbers, e.g. `script-0.4.sql` → `0.4.0.sql`. With `git mv`, the history of each script is kept. In PowerShell, from the project folder:
+
+```powershell
+Get-ChildItem Migrations -Filter 'script-*.sql' | ForEach-Object {
+    $version = $_.BaseName -replace '^script-', ''
+    if (($version.Split('.')).Count -eq 2) { $version = "$version.0" }   # 0.4 → 0.4.0
+    git mv $_.FullName (Join-Path $_.DirectoryName "$version.sql")
+}
+```
+
+A script must not be renamed or modified once it is applied or baselined: the journal holds its file name and hash, and the next migration fails with `MissingResource` or `HashMismatch`. Do the renaming and the clean-up below **before** the first release that uses Hirondelle.
+
+### Transactions
+
+Each script runs in its own transaction (see [How a migration runs](#how-a-migration-runs)): remove the `BEGIN` / `COMMIT` (or `BEGIN TRANSACTION` / `END`) statements from the historical scripts.
+
+### Foreign keys
+
+Historical scripts often rebuild tables in an order that violates referential integrity for a while, or turn foreign keys off with `PRAGMA foreign_keys = off`. That statement has no effect inside the transaction of a script: remove it. Hirondelle turns foreign keys off itself for the whole migration, so the rebuilds work and `ON DELETE CASCADE` does not delete child rows (see [Foreign keys](#foreign-keys)).
+
+Referential integrity is still checked at the end of each script: a script may break it temporarily, but it must leave no new violation behind. A violation created by a script and only fixed by a later one makes the first script fail with a `MigrationIntegrityException`: merge the two scripts, or move the fix into the first one (before the first release with Hirondelle, see above).
 
 ## Contributing
 
