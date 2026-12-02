@@ -52,6 +52,16 @@ internal class SqlManager
         cmd.ExecuteNonQuery();
     }
 
+    private static void EnsureReferentialIntegrity(
+        string script, IReadOnlyList<ForeignKeyViolation> before, IReadOnlyList<ForeignKeyViolation> after)
+    {
+        var result = ReferentialIntegrityManager.FindNew(before, after);
+        if (result.Any())
+        {
+            throw new MigrationIntegrityException(script, result);
+        }
+    }
+
     private bool TableExists()
     {
         const string checkTableSql =
@@ -97,14 +107,20 @@ internal class SqlManager
 
     public void ExecuteScript(Script script)
     {
+        var referentialIntegrity = new ReferentialIntegrityManager(_dbConnection);
+
         using var tx = _dbConnection.BeginTransaction();
         try
         {
+            var before = referentialIntegrity.Check(tx);
+
             using var cmd = _dbConnection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = script.Sql;
             cmd.ExecuteNonQuery();
             AddInJournal(tx, script);
+            var after = referentialIntegrity.Check(tx);
+            EnsureReferentialIntegrity(script.Info.FileName, before, after);
             tx.Commit();
         }
         catch (Exception ex)
@@ -123,6 +139,9 @@ internal class SqlManager
             throw;
         }
     }
+
+    public IReadOnlyList<ForeignKeyViolation> CheckReferentialIntegrity() =>
+        new ReferentialIntegrityManager(_dbConnection).Check();
 
     public IReadOnlyCollection<JournalEntry> ReadJournal()
     {

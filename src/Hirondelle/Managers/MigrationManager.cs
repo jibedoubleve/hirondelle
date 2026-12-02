@@ -1,5 +1,6 @@
 using System.Data;
 using System.Reflection;
+using Hirondelle.Extensions;
 using Hirondelle.Journal;
 using Hirondelle.Scripts;
 using Microsoft.Extensions.Logging;
@@ -27,11 +28,8 @@ internal class MigrationManager : IMigrator
 
     #region Methods
 
-    private IEnumerable<string> MigrateDatabase(IDbConnection connection, ScriptCollection scripts)
+    private IEnumerable<string> MigrateDatabase(SqlManager sqlManager, ScriptCollection scripts)
     {
-        var sqlManager = new SqlManager(connection, _loggerFactory);
-
-        sqlManager.EnsureSqlite();
         sqlManager.EnsureMigrationHistoryTable();
         var journal = sqlManager.ReadJournal();
 
@@ -56,7 +54,13 @@ internal class MigrationManager : IMigrator
             pending.Count
         );
 
+        if (pending.Count > 0)
+        {
+            _logger.LogReferentialIntegrityIfAny(sqlManager.CheckReferentialIntegrity());
+        }
+
         var applied = new List<string>();
+
         foreach (var script in pending)
         {
             sqlManager.ExecuteScript(script);
@@ -76,7 +80,18 @@ internal class MigrationManager : IMigrator
 
         try
         {
-            return MigrateDatabase(connection, scripts);
+            var sqlManager = new SqlManager(connection, _loggerFactory);
+            sqlManager.EnsureSqlite();
+
+            var foreignKey = connection.GetForeignKey();
+            try
+            {
+                connection.SetForeignKey(false);
+
+                var result = MigrateDatabase(sqlManager, scripts);
+                return result;
+            }
+            finally { connection.SetForeignKey(foreignKey); }
         }
         finally
         {
