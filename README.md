@@ -108,13 +108,21 @@ migrator.Migrate(connection, typeof(Program).Assembly, prefix: "MyScripts");
 
 ## How a migration runs
 
-1. The journal table `__migration_history` is created if it does not exist.
-2. The scripts are validated against the journal (see below). On any error, nothing is executed.
-3. Each pending script runs in its own transaction, together with its entry in the journal:
+1. Foreign keys are turned off for the whole migration (see [Foreign keys](#foreign-keys)).
+2. The journal table `__migration_history` is created if it does not exist.
+3. The scripts are validated against the journal (see below). On any error, nothing is executed.
+4. Each pending script runs in its own transaction, together with its entry in the journal:
     - on success, the transaction is committed and the next script runs;
-    - on failure, the transaction is rolled back and the migration stops with the original exception. The scripts applied before stay applied: fix the script and run the migration again.
+    - if the script adds foreign key violations, the transaction is rolled back and the migration stops with a `MigrationIntegrityException`;
+    - on any other failure, the transaction is rolled back and the migration stops with the original exception.
 
-Since each script already runs in a transaction, a script must not contain `BEGIN` / `COMMIT` statements.
+   In both failure cases, the scripts applied before stay applied: fix the script and run the migration again.
+5. Foreign keys get back their initial value, whatever the outcome.
+
+Hirondelle manages the transactions and the foreign keys itself, so a script must not contain:
+
+- `BEGIN` / `COMMIT` statements: each script already runs in a transaction;
+- `PRAGMA foreign_keys`: it has no effect inside a transaction, SQLite ignores it silently.
 
 ### The journal
 
@@ -165,6 +173,43 @@ When two migrations run on the same database at the same time (e.g. two instance
 - on a script that the other migration applied in the meantime (its `Script` property gives the script name).
 
 The script of the losing migration is rolled back: the database is consistent, and running the migration again completes it.
+
+### Foreign keys
+
+Some schema changes need to rebuild a table: create the new table, copy the rows, drop the old table, rename the new one ([SQLite procedure](https://www.sqlite.org/lang_altertable.html#otheralter)). With foreign keys on, dropping a parent table deletes the rows that reference it through `ON DELETE CASCADE`. A script cannot turn foreign keys off itself, because `PRAGMA foreign_keys` is ignored inside a transaction.
+
+So Hirondelle turns foreign keys off before running the scripts, and gives them back their initial value at the end, on success and on failure. Some providers turn foreign keys on by default (Microsoft.Data.Sqlite does): they stay on after the migration.
+
+With foreign keys off, SQLite no longer rejects a row that references a missing parent. Hirondelle runs `PRAGMA foreign_key_check` before and after each script, in its transaction, and compares the results:
+
+| Violations after the script                  | Result                                           |
+|----------------------------------------------|--------------------------------------------------|
+| The same as before, or fewer                 | Committed                                        |
+| New ones (a row references a missing parent) | Rolled back, error `MigrationIntegrityException` |
+
+A violation is identified by its table, the referenced table, the foreign key columns and their values, not by the position of the row: rebuilding a table does not report its existing violations as new ones. In a `WITHOUT ROWID` table the values cannot be read, so its violations are only counted per foreign key.
+
+Violations already in the database (e.g. rows written while foreign keys were off, which is the SQLite default) do not block the migration: they are logged once, as a warning, before the first pending script.
+
+The `Script` property of `MigrationIntegrityException` gives the script that was rolled back, and `Violations` lists the new violations:
+
+```csharp
+try
+{
+    migrator.Migrate(connection, typeof(Program).Assembly);
+}
+catch (MigrationIntegrityException ex)
+{
+    Console.WriteLine($"{ex.Script} was rolled back:");
+    foreach (var violation in ex.Violations)
+    {
+        // e.g. alias_usage(id_alias) = (37) has no match in 'alias'
+        Console.WriteLine(violation);
+    }
+}
+```
+
+A foreign key that references a column which is neither a primary key nor unique is an error in the schema: SQLite reports it as `foreign key mismatch`, through the exception of the provider, and the script is rolled back.
 
 ## Contributing
 

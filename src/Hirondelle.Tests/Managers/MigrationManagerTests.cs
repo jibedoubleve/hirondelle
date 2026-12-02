@@ -24,6 +24,24 @@ public sealed class MigrationManagerTests : IDisposable
     // 0.1.0 creates 'users', 0.2.0 inserts a user then fails, 0.3.0 creates 'orders'
     private const string FailingPrefix = @"Hirondelle\Migrations\Failing";
 
+    // 0.1.0 creates 'alias' and 'alias_usage' (on delete cascade), 0.2.0 seeds them, 0.3.0 rebuilds 'alias'
+    private const string CascadePrefix = @"Hirondelle\Migrations\Integrity\Cascade";
+
+    // 0.1.0 creates 'alias' and 'alias_usage', 0.2.0 inserts an orphan usage (37), 0.3.0 creates 'orders'
+    private const string ViolationPrefix = @"Hirondelle\Migrations\Integrity\Violation";
+
+    // 0.1.0 creates 'orders', 0.2.0 creates 'invoices': no foreign key involved
+    private const string NeutralPrefix = @"Hirondelle\Migrations\Integrity\Neutral";
+
+    // 0.1.0 deletes the orphan usages
+    private const string FixingPrefix = @"Hirondelle\Migrations\Integrity\Fixing";
+
+    // 0.1.0 deletes the orphan usage 37 and inserts the orphan usage 99
+    private const string CompensatingPrefix = @"Hirondelle\Migrations\Integrity\Compensating";
+
+    // 0.1.0 creates a foreign key on a column that is neither a primary key nor unique
+    private const string MismatchPrefix = @"Hirondelle\Migrations\Integrity\Mismatch";
+
     private DbConnection _connection;
     private readonly MigrationManager _migrator;
 
@@ -107,15 +125,40 @@ public sealed class MigrationManagerTests : IDisposable
         _connection = provider.CreateConnection(ProviderExtensions.InMemory);
     }
 
-    // An open connection to another database engine: the SQLite version query fails as SQLite reports no error
-    private static (IDbConnection Connection, DbException Error) NonSqliteConnection()
+    private long Count(string table) => Convert.ToInt64(ExecuteScalar($"select count(*) from {table}"));
+
+    // 'alias_usage' holds the orphan 37 before any migration, as if foreign keys had been off when it was written
+    private void CreateOrphans() =>
+        ExecuteNonQuery("""
+                        pragma foreign_keys = off;
+                        create table alias (id integer primary key, name text not null);
+                        create table alias_usage (
+                            id       integer primary key,
+                            id_alias integer not null references alias (id) on delete cascade
+                        );
+                        insert into alias (id, name) values (1, 'home');
+                        insert into alias_usage (id, id_alias) values (1, 1), (2, 37);
+                        """);
+
+    private bool ForeignKeys() => Convert.ToInt64(ExecuteScalar("pragma foreign_keys")) == 1;
+
+    private void ForeignKeys(bool enabled) => ExecuteNonQuery($"pragma foreign_keys = {(enabled ? "on" : "off")}");
+
+    private static ForeignKeyViolation Orphan(string value) => new("alias_usage",
+        "alias",
+        "id_alias",
+        value);
+
+    // A connection to another database engine: the SQLite version query fails as SQLite reports no error
+    private static (IDbConnection Connection, DbException Error) NonSqliteConnection(
+        ConnectionState state = ConnectionState.Open)
     {
         var error = new FakeDbException();
         var command = Substitute.For<IDbCommand>();
         command.ExecuteScalar().Throws(error);
 
         var connection = Substitute.For<IDbConnection>();
-        connection.State.Returns(ConnectionState.Open);
+        connection.State.Returns(state);
         connection.CreateCommand().Returns(command);
 
         return (connection, error);
@@ -490,6 +533,260 @@ public sealed class MigrationManagerTests : IDisposable
 
         // assert
         TableExists("orders").ShouldBeFalse();
+    }
+
+    #endregion
+
+    #region Referential integrity
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_parent_table_is_rebuilt_Then_cascading_children_are_kept(Provider provider)
+    {
+        // arrange: with foreign keys on, 'drop table alias' would delete every usage
+        Use(provider);
+        ForeignKeys(true);
+
+        // act
+        Migrate(CascadePrefix);
+
+        // assert
+        Count("alias_usage").ShouldBe(3L);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_breaks_the_referential_integrity_Then_integrity_exception_lists_the_violations(
+        Provider provider)
+    {
+        // arrange
+        Use(provider);
+
+        // act
+        var act = () => Migrate(ViolationPrefix);
+        var ex = act.ShouldThrow<MigrationIntegrityException>();
+
+        // assert
+        ex.Script.ShouldBe("0.2.0_insert_orphan.sql");
+        ex.Violations.ShouldBe([Orphan("37")]);
+        ex.Message.ShouldContain("0.2.0_insert_orphan.sql");
+        ex.Message.ShouldContain(Orphan("37").ToString());
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_breaks_the_referential_integrity_Then_its_changes_are_rolled_back(Provider provider)
+    {
+        // arrange
+        Use(provider);
+
+        // act
+        Should.Throw<MigrationIntegrityException>(() => Migrate(ViolationPrefix));
+
+        // assert: the valid rows inserted by the same script are rolled back too
+        Count("alias").ShouldBe(0L);
+        Count("alias_usage").ShouldBe(0L);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_breaks_the_referential_integrity_Then_only_scripts_applied_before_are_in_the_journal(
+        Provider provider)
+    {
+        // arrange
+        Use(provider);
+
+        // act
+        Should.Throw<MigrationIntegrityException>(() => Migrate(ViolationPrefix));
+
+        // assert
+        ReadJournal().Select(r => r.Script).ShouldBe(["0.1.0_create_tables.sql"]);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_breaks_the_referential_integrity_Then_following_scripts_are_not_executed(
+        Provider provider)
+    {
+        // arrange
+        Use(provider);
+
+        // act
+        Should.Throw<MigrationIntegrityException>(() => Migrate(ViolationPrefix));
+
+        // assert
+        TableExists("orders").ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite, true)]
+    [InlineData(Provider.MicrosoftDataSqlite, false)]
+    [InlineData(Provider.SystemDataSQLite, true)]
+    [InlineData(Provider.SystemDataSQLite, false)]
+    public void When_migration_succeeds_Then_foreign_keys_get_their_initial_value(Provider provider, bool initial)
+    {
+        // arrange
+        Use(provider);
+        ForeignKeys(initial);
+
+        // act
+        Migrate();
+
+        // assert
+        ForeignKeys().ShouldBe(initial);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite, true, FailingPrefix)]
+    [InlineData(Provider.MicrosoftDataSqlite, false, FailingPrefix)]
+    [InlineData(Provider.MicrosoftDataSqlite, true, ViolationPrefix)]
+    [InlineData(Provider.MicrosoftDataSqlite, false, ViolationPrefix)]
+    [InlineData(Provider.SystemDataSQLite, true, FailingPrefix)]
+    [InlineData(Provider.SystemDataSQLite, false, FailingPrefix)]
+    [InlineData(Provider.SystemDataSQLite, true, ViolationPrefix)]
+    [InlineData(Provider.SystemDataSQLite, false, ViolationPrefix)]
+    public void When_migration_fails_Then_foreign_keys_get_their_initial_value(
+        Provider provider, bool initial, string prefix)
+    {
+        // arrange
+        Use(provider);
+        ForeignKeys(initial);
+
+        // act
+        Should.Throw<Exception>(() => Migrate(prefix));
+
+        // assert
+        ForeignKeys().ShouldBe(initial);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_database_already_has_violations_Then_scripts_are_applied(Provider provider)
+    {
+        // arrange
+        Use(provider);
+        CreateOrphans();
+
+        // act
+        var applied = Migrate(NeutralPrefix);
+
+        // assert
+        applied.ShouldBe(["0.1.0_create_orders.sql", "0.2.0_create_invoices.sql"]);
+    }
+
+    [Fact]
+    public void When_a_script_fixes_existing_violations_Then_it_is_applied()
+    {
+        // arrange
+        CreateOrphans();
+
+        // act
+        var applied = Migrate(FixingPrefix);
+
+        // assert
+        applied.ShouldBe(["0.1.0_delete_orphans.sql"]);
+        Count("alias_usage").ShouldBe(1L);
+    }
+
+    [Fact]
+    public void When_a_script_fixes_a_violation_and_creates_another_Then_integrity_exception_reports_the_new_one()
+    {
+        // arrange
+        CreateOrphans();
+
+        // act: as many violations before and after, on the same foreign key
+        var act = () => Migrate(CompensatingPrefix);
+        var ex = act.ShouldThrow<MigrationIntegrityException>();
+
+        // assert
+        ex.Violations.ShouldBe([Orphan("99")]);
+        ExecuteScalar("select count(*) from alias_usage where id_alias = 37").ShouldBe(1L);
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_foreign_key_references_a_non_unique_column_Then_script_is_rolled_back(Provider provider)
+    {
+        // arrange
+        Use(provider);
+
+        // act
+        var act = () => Migrate(MismatchPrefix);
+
+        // assert: SQLite reports the 'foreign key mismatch' through the provider's own exception
+        act.ShouldThrow<DbException>().ShouldBeOfType(provider.ExceptionType());
+        TableExists("child").ShouldBeFalse();
+        ReadJournal().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_database_already_has_violations_Then_a_single_warning_lists_them()
+    {
+        // arrange
+        var logger = new FakeLogger();
+        var migrator = new MigrationManager(logger.AsFactory());
+        CreateOrphans();
+
+        // act: two pending scripts, one warning
+        migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), NeutralPrefix);
+
+        // assert
+        var warning = logger.Warnings().ShouldHaveSingleItem();
+        warning.ShouldContain("1 foreign key violation(s)");
+        warning.ShouldContain(Orphan("37").ToString());
+    }
+
+    [Fact]
+    public void When_database_has_no_violation_Then_no_warning_is_logged()
+    {
+        // arrange
+        var logger = new FakeLogger();
+        var migrator = new MigrationManager(logger.AsFactory());
+
+        // act
+        migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), NeutralPrefix);
+
+        // assert
+        logger.Warnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_no_script_is_pending_Then_no_warning_is_logged()
+    {
+        // arrange
+        CreateOrphans();
+        Migrate(NeutralPrefix);
+
+        var logger = new FakeLogger();
+        var migrator = new MigrationManager(logger.AsFactory());
+
+        // act
+        migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), NeutralPrefix);
+
+        // assert
+        logger.Warnings().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void When_connection_is_closed_and_database_is_not_sqlite_Then_connection_is_closed()
+    {
+        // arrange
+        var (connection, _) = NonSqliteConnection(ConnectionState.Closed);
+
+        // act
+        var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
+        act.ShouldThrow<NotSupportedException>();
+
+        // assert
+        connection.Received(1).Open();
+        connection.Received(1).Close();
     }
 
     #endregion

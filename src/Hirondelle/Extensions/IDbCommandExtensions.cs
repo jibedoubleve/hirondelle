@@ -14,5 +14,23 @@ internal static class IDbCommandExtensions
         cmd.Parameters.Add(parameter);
     }
 
+    public static bool GetForeignKey(this IDbConnection cnn)
+    {
+        using var cmd = cnn.CreateCommand();
+        cmd.CommandText = "PRAGMA foreign_keys;";
+        return Convert.ToInt64(cmd.ExecuteScalar()) == 1;
+    }
+
+    public static void SetForeignKey(this IDbConnection cnn, bool isActivated)
+    {
+        var sql = isActivated
+            ? "PRAGMA foreign_keys = ON;"
+            : "PRAGMA foreign_keys = OFF;";
+
+        using var cmd = cnn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
     #endregion
 }
