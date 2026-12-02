@@ -1,7 +1,8 @@
 using System.Data;
+using System.Data.Common;
+using Hirondelle.Extensions;
 using Hirondelle.Journal;
 using Hirondelle.Scripts;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace Hirondelle.Managers;
@@ -45,21 +46,16 @@ internal class SqlManager
 
         cmd.CommandText = sql;
         cmd.Transaction = tx;
-        cmd.Parameters.Add(new SqliteParameter("@script", script.Info.FileName));
-        cmd.Parameters.Add(new SqliteParameter("@sha256", script.Hash));
-        cmd.Parameters.Add(new SqliteParameter("@content", script.Sql));
+        cmd.CreateParameter("@script", script.Info.FileName);
+        cmd.CreateParameter("@sha256", script.Hash);
+        cmd.CreateParameter("@content", script.Sql);
         cmd.ExecuteNonQuery();
     }
 
     private bool TableExists()
     {
         const string checkTableSql =
-            $"select count(*) from sqlite_schema where type = 'table' and name = '{TableName}';";
-
-        if (_dbConnection.State != ConnectionState.Open)
-        {
-            _dbConnection.Open();
-        }
+            $"select count(*) from sqlite_master where type = 'table' and name = '{TableName}';";
 
         using var command = _dbConnection.CreateCommand();
         command.CommandText = checkTableSql;
@@ -77,9 +73,25 @@ internal class SqlManager
         command.CommandText = CreateTableSql;
 
         try { command.ExecuteNonQuery(); }
-        catch (SqliteException ex) when (TableExists())
+        catch (DbException ex) when (TableExists())
         {
             throw new MigrationConcurrencyException(ex);
+        }
+    }
+
+    public void EnsureSqlite()
+    {
+        using var cmd = _dbConnection.CreateCommand();
+        cmd.CommandText = "select sqlite_version();";
+        try
+        {
+            cmd.ExecuteScalar();
+        }
+        catch (DbException ex)
+        {
+            throw new NotSupportedException(
+                "Hirondelle only supports SQLite: the connection does not point to a SQLite database.",
+                ex);
         }
     }
 
@@ -98,7 +110,7 @@ internal class SqlManager
         catch (Exception ex)
         {
             tx.Rollback();
-            
+
             if (ReadJournal().Any(e => e.FileName == script.Info.FileName))
             {
                 throw new MigrationConcurrencyException(script.Info.FileName, ex);
@@ -115,10 +127,6 @@ internal class SqlManager
     public IReadOnlyCollection<JournalEntry> ReadJournal()
     {
         const string sql = $"select script, sha256 from {TableName}";
-        if (_dbConnection.State != ConnectionState.Open)
-        {
-            _dbConnection.Open();
-        }
 
         using var cmd = _dbConnection.CreateCommand();
         cmd.CommandText = sql;

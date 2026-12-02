@@ -2,6 +2,7 @@ using System.Data;
 using Hirondelle.Journal;
 using Hirondelle.Managers;
 using Hirondelle.Scripts;
+using Hirondelle.Tests.Utils;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -38,7 +39,7 @@ public class SqlManagerTests
     {
         const string sql = """
                            select count(*)
-                           from sqlite_schema
+                           from sqlite_master
                            where
                               type = 'table'
                               and name = '__migration_history'
@@ -63,6 +64,7 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
@@ -79,11 +81,18 @@ public class SqlManagerTests
         executedAt.ShouldMatch(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$");
     }
 
+    private static SqliteConnection CreateOpenedConnection()
+    {
+        var cnn = new SqliteConnection(ConnectionString);
+        cnn.Open();
+        return cnn;
+    }
+
     [Fact]
     public void When_called_twice_Then_no_exception_is_thrown()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
@@ -99,8 +108,7 @@ public class SqlManagerTests
     public void When_connection_is_already_open_Then_table_is_created_on_it()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
-        connection.Open();
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act
@@ -112,13 +120,15 @@ public class SqlManagerTests
         HasMigrationTables(connection).ShouldBeTrue();
     }
 
-    [Fact]
-    public void When_connection_is_closed_Then_it_is_opened()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_connection_is_open_Then_it_is_left_open(Provider provider)
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = provider.CreateConnection(ProviderExtensions.InMemory);
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        connection.State.ShouldBe(ConnectionState.Closed);
+        connection.State.ShouldBe(ConnectionState.Open);
 
         // act
         manager.EnsureMigrationHistoryTable();
@@ -131,7 +141,7 @@ public class SqlManagerTests
     public void When_journal_contains_one_entry_Then_it_is_returned_with_its_hash()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         var script = new Script("0.1.0_Init.sql", "create table t (id integer);");
@@ -148,7 +158,7 @@ public class SqlManagerTests
     public void When_journal_contains_several_entries_Then_all_are_returned()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         InsertJournal(connection, "0.1.0_Init.sql", "hash-1");
@@ -173,7 +183,7 @@ public class SqlManagerTests
     public void When_journal_is_empty_Then_no_entry_is_returned()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
@@ -188,7 +198,7 @@ public class SqlManagerTests
     public void When_no_table_in_the_database_Then_new_migration_table_is_created()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act
@@ -202,7 +212,7 @@ public class SqlManagerTests
     public void When_same_script_is_inserted_twice_Then_exception_is_thrown()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         const string sql = """
@@ -222,7 +232,7 @@ public class SqlManagerTests
     public void When_script_is_inserted_without_hash_Then_exception_is_thrown()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
@@ -243,7 +253,7 @@ public class SqlManagerTests
     public void When_script_is_inserted_without_content_Then_exception_is_thrown()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
 
@@ -264,7 +274,7 @@ public class SqlManagerTests
     public void When_table_already_contains_rows_Then_rows_are_preserved()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
         manager.EnsureMigrationHistoryTable();
         ExecuteNonQuery(connection,
@@ -285,10 +295,9 @@ public class SqlManagerTests
     public void When_table_already_in_the_database_Then_existing_table_is_kept()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
-        connection.Open();
         ExecuteNonQuery(connection, "create table __migration_history (id integer primary key)");
 
         // act
@@ -305,7 +314,7 @@ public class SqlManagerTests
     public void When_table_is_created_Then_it_has_the_expected_columns()
     {
         // arrange
-        using var connection = new SqliteConnection(ConnectionString);
+        using var connection = CreateOpenedConnection();
         var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
 
         // act

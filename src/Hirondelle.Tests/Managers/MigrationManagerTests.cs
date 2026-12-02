@@ -1,10 +1,14 @@
+using System.Data;
+using System.Data.Common;
 using System.Reflection;
+using Hirondelle.Extensions;
 using Hirondelle.Journal;
 using Hirondelle.Managers;
 using Hirondelle.Scripts;
-using Microsoft.Data.Sqlite;
+using Hirondelle.Tests.Utils;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Shouldly;
 using Xunit;
 
@@ -20,7 +24,7 @@ public sealed class MigrationManagerTests : IDisposable
     // 0.1.0 creates 'users', 0.2.0 inserts a user then fails, 0.3.0 creates 'orders'
     private const string FailingPrefix = @"Hirondelle\Migrations\Failing";
 
-    private readonly SqliteConnection _connection;
+    private DbConnection _connection;
     private readonly MigrationManager _migrator;
 
     #endregion
@@ -30,8 +34,7 @@ public sealed class MigrationManagerTests : IDisposable
     public MigrationManagerTests()
     {
         // In-memory database lives as long as the connection stays open
-        _connection = new SqliteConnection("Data Source=:memory:");
-        _connection.Open();
+        _connection = Provider.MicrosoftDataSqlite.CreateConnection(ProviderExtensions.InMemory);
 
         _migrator = new MigrationManager(Substitute.For<ILoggerFactory>());
     }
@@ -68,9 +71,9 @@ public sealed class MigrationManagerTests : IDisposable
         using var command = _connection.CreateCommand();
         command.CommandText =
             "insert into __migration_history (script, sha256, content) values (@script, @sha256, @content)";
-        command.Parameters.AddWithValue("@script", script);
-        command.Parameters.AddWithValue("@sha256", hash);
-        command.Parameters.AddWithValue("@content", "dummy sql");
+        command.CreateParameter("@script", script);
+        command.CreateParameter("@sha256", hash);
+        command.CreateParameter("@content", "dummy sql");
         command.ExecuteNonQuery();
     }
 
@@ -95,9 +98,63 @@ public sealed class MigrationManagerTests : IDisposable
         [.. ScriptManager.Fetch(Assembly.GetExecutingAssembly(), prefix)];
 
     private bool TableExists(string table) =>
-        (long)ExecuteScalar($"select count(*) from sqlite_schema where type = 'table' and name = '{table}'")! == 1;
+        (long)ExecuteScalar($"select count(*) from sqlite_master where type = 'table' and name = '{table}'")! == 1;
+
+    // Replaces the default connection with an in-memory database of the given provider
+    private void Use(Provider provider)
+    {
+        _connection.Dispose();
+        _connection = provider.CreateConnection(ProviderExtensions.InMemory);
+    }
+
+    // An open connection to another database engine: the SQLite version query fails as SQLite reports no error
+    private static (IDbConnection Connection, DbException Error) NonSqliteConnection()
+    {
+        var error = new FakeDbException();
+        var command = Substitute.For<IDbCommand>();
+        command.ExecuteScalar().Throws(error);
+
+        var connection = Substitute.For<IDbConnection>();
+        connection.State.Returns(ConnectionState.Open);
+        connection.CreateCommand().Returns(command);
+
+        return (connection, error);
+    }
 
     public void Dispose() => _connection.Dispose();
+
+    #endregion
+
+    #region Database check
+
+    [Fact]
+    public void When_database_is_not_sqlite_Then_not_supported_exception_wraps_the_provider_error()
+    {
+        // arrange
+        var (connection, error) = NonSqliteConnection();
+
+        // act
+        var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
+        var ex = act.ShouldThrow<NotSupportedException>();
+
+        // assert
+        ex.InnerException.ShouldBeSameAs(error);
+    }
+
+    [Fact]
+    public void When_database_is_not_sqlite_Then_nothing_else_is_executed()
+    {
+        // arrange
+        var (connection, _) = NonSqliteConnection();
+
+        // act
+        var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
+        act.ShouldThrow<NotSupportedException>();
+
+        // assert: only the version query was created, neither the journal nor any script was touched
+        connection.Received(1).CreateCommand();
+        connection.DidNotReceive().BeginTransaction();
+    }
 
     #endregion
 
@@ -358,20 +415,30 @@ public sealed class MigrationManagerTests : IDisposable
 
     #region Failure
 
-    [Fact]
-    public void When_a_script_fails_Then_exception_is_thrown()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_fails_Then_exception_is_thrown(Provider provider)
     {
-        // arrange & act
+        // arrange
+        Use(provider);
+
+        // act
         var act = () => Migrate(FailingPrefix);
 
-        // assert
-        act.ShouldThrow<SqliteException>();
+        // assert: the provider's own exception reaches the caller
+        act.ShouldThrow<DbException>().ShouldBeOfType(provider.ExceptionType());
     }
 
-    [Fact]
-    public void When_a_script_fails_Then_its_changes_are_rolled_back()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_fails_Then_its_changes_are_rolled_back(Provider provider)
     {
-        // arrange & act
+        // arrange
+        Use(provider);
+
+        // act
         Should.Throw<Exception>(() => Migrate(FailingPrefix));
 
         // assert
@@ -379,20 +446,30 @@ public sealed class MigrationManagerTests : IDisposable
         ExecuteScalar("select count(*) from users").ShouldBe(0L);
     }
 
-    [Fact]
-    public void When_a_script_fails_Then_it_is_not_written_in_the_journal()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_fails_Then_it_is_not_written_in_the_journal(Provider provider)
     {
-        // arrange & act
+        // arrange
+        Use(provider);
+
+        // act
         Should.Throw<Exception>(() => Migrate(FailingPrefix));
 
         // assert
         ReadJournal().Select(r => r.Script).ShouldNotContain("0.2.0_broken.sql");
     }
 
-    [Fact]
-    public void When_a_script_fails_Then_scripts_applied_before_are_kept()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_fails_Then_scripts_applied_before_are_kept(Provider provider)
     {
-        // arrange & act
+        // arrange
+        Use(provider);
+
+        // act
         Should.Throw<Exception>(() => Migrate(FailingPrefix));
 
         // assert
@@ -400,15 +477,27 @@ public sealed class MigrationManagerTests : IDisposable
         ReadJournal().Select(r => r.Script).ShouldBe(["0.1.0_create_users.sql"]);
     }
 
-    [Fact]
-    public void When_a_script_fails_Then_following_scripts_are_not_executed()
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_a_script_fails_Then_following_scripts_are_not_executed(Provider provider)
     {
-        // arrange & act
+        // arrange
+        Use(provider);
+
+        // act
         Should.Throw<Exception>(() => Migrate(FailingPrefix));
 
         // assert
         TableExists("orders").ShouldBeFalse();
     }
+
+    #endregion
+
+    #region Nested types
+
+    // DbException is abstract: stands for the error another engine reports on 'sqlite_version()'
+    private sealed class FakeDbException() : DbException("no such function: sqlite_version");
 
     #endregion
 }

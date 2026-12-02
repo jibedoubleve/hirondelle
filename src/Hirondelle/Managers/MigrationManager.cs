@@ -1,6 +1,7 @@
 using System.Data;
 using System.Reflection;
 using Hirondelle.Journal;
+using Hirondelle.Scripts;
 using Microsoft.Extensions.Logging;
 
 namespace Hirondelle.Managers;
@@ -26,11 +27,11 @@ internal class MigrationManager : IMigrator
 
     #region Methods
 
-    public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
+    private IEnumerable<string> MigrateDatabase(IDbConnection connection, ScriptCollection scripts)
     {
-        var scripts = ScriptManager.Fetch(assembly, prefix);
         var sqlManager = new SqlManager(connection, _loggerFactory);
 
+        sqlManager.EnsureSqlite();
         sqlManager.EnsureMigrationHistoryTable();
         var journal = sqlManager.ReadJournal();
 
@@ -64,6 +65,23 @@ internal class MigrationManager : IMigrator
         }
 
         return applied;
+    }
+
+    public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
+    {
+        var scripts = ScriptManager.Fetch(assembly, prefix);
+
+        var isClosed = connection.State != ConnectionState.Open;
+        if (isClosed) { connection.Open(); }
+
+        try
+        {
+            return MigrateDatabase(connection, scripts);
+        }
+        finally
+        {
+            if (isClosed) { connection.Close(); }
+        }
     }
 
     #endregion
