@@ -71,32 +71,73 @@ internal class MigrationManager : IMigrator
         return applied;
     }
 
-    public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
+    private IEnumerable<string> MigrateHistory(SqlManager sqlManager, ScriptCollection scripts)
     {
-        var scripts = ScriptManager.Fetch(assembly, prefix);
+        sqlManager.EnsureMigrationHistoryTable();
+        sqlManager.EnsureHistoryIsEmpty();
 
-        var isClosed = connection.State != ConnectionState.Open;
-        if (isClosed) { connection.Open(); }
+        var applied = sqlManager.SetHistory(scripts);
+
+        _logger.LogInformation(
+            "Baseline with {Count} scripts in history",
+            applied.Count
+        );
+
+        return applied;
+    }
+
+    private T WithinConnectionScope<T>(IDbConnection connection, Func<SqlManager, T> process)
+    {
+        var sqlManager = new SqlManager(connection, _loggerFactory);
+        
+        var isClosed = connection.EnsureOpen();
 
         try
         {
-            var sqlManager = new SqlManager(connection, _loggerFactory);
             sqlManager.EnsureSqlite();
-
             var foreignKey = connection.GetForeignKey();
             try
             {
                 connection.SetForeignKey(false);
-
-                var result = MigrateDatabase(sqlManager, scripts);
-                return result;
+                return process(sqlManager);
             }
-            finally { connection.SetForeignKey(foreignKey); }
+            finally{connection.SetForeignKey(foreignKey);}
         }
         finally
         {
             if (isClosed) { connection.Close(); }
         }
+    }
+
+    public IEnumerable<string> Baseline(
+        IDbConnection connection, Assembly assembly, Version target, string prefix = "Hirondelle")
+    {
+        target = target.Normalize();
+        var scripts = ScriptManager.Fetch(assembly, prefix)
+                                   .Where(x => x.Info.Version <= target)
+                                   .ToScriptCollection();
+
+        if (scripts.Count == 0)
+        {
+            _logger.LogWarning("No script with a version lower than or equal to {Version}: nothing to baseline.",
+                target);
+            return [];
+        }
+
+        return WithinConnectionScope<IEnumerable<string>>(
+            connection,
+            sqlManager => MigrateHistory(sqlManager, scripts)
+        );
+    }
+
+    public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
+    {
+        var scripts = ScriptManager.Fetch(assembly, prefix);
+
+        return WithinConnectionScope<IEnumerable<string>>(
+            connection,
+            sqlManager => MigrateDatabase(sqlManager, scripts)
+        );
     }
 
     #endregion
