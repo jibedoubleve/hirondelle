@@ -74,6 +74,18 @@ internal class SqlManager
         return count > 0;
     }
 
+    public IReadOnlyList<ForeignKeyViolation> CheckReferentialIntegrity() =>
+        new ReferentialIntegrityManager(_dbConnection).Check();
+
+    public void EnsureHistoryIsEmpty()
+    {
+        if (ReadJournal().Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Cannot baseline a database already managed by Hirondelle: the journal is not empty.");
+        }
+    }
+
     public void EnsureMigrationHistoryTable()
     {
         if (TableExists()) { return; }
@@ -140,9 +152,6 @@ internal class SqlManager
         }
     }
 
-    public IReadOnlyList<ForeignKeyViolation> CheckReferentialIntegrity() =>
-        new ReferentialIntegrityManager(_dbConnection).Check();
-
     public IReadOnlyCollection<JournalEntry> ReadJournal()
     {
         const string sql = $"select script, sha256 from {TableName}";
@@ -158,6 +167,29 @@ internal class SqlManager
             );
 
         return entries;
+    }
+
+    public IReadOnlyCollection<string> SetHistory(ScriptCollection scripts)
+    {
+        var tx = _dbConnection.BeginTransaction();
+        try
+        {
+            var applied = new List<string>();
+            foreach (var script in scripts)
+            {
+                AddInJournal(tx, script);
+                applied.Add(script.Info.FileName);
+            }
+
+            tx.Commit();
+            return applied;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+        finally { tx.Dispose(); }
     }
 
     #endregion

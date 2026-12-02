@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Hirondelle.Extensions;
 
 namespace Hirondelle.Scripts;
 
@@ -50,14 +51,7 @@ internal sealed partial record ScriptInfo
 
 
         static Version ParseNormalized(string versionString)
-        {
-            var parsed = Version.Parse(versionString);
-            return new Version(
-                parsed.Major,
-                parsed.Minor,
-                Math.Max(parsed.Build, 0),
-                Math.Max(parsed.Revision, 0));
-        }
+            => Version.Parse(versionString).Normalize();
     }
 
     #endregion

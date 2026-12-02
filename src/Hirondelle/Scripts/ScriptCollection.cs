@@ -58,3 +58,12 @@ internal sealed class ScriptCollection : IReadOnlyCollection<Script>
 
     #endregion
 }
+
+internal static class ScriptCollectionExtensions
+{
+    #region Methods
+
+    public static ScriptCollection ToScriptCollection(this IEnumerable<Script> scripts) => new(scripts.ToList());
+
+    #endregion
+}

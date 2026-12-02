@@ -21,7 +21,7 @@ internal static class IDbCommandExtensions
         return Convert.ToInt64(cmd.ExecuteScalar()) == 1;
     }
 
-    public static void SetForeignKey(this IDbConnection cnn, bool isActivated)
+    public static void SetForeignKey(this IDbConnection cnn, bool isActivated = true)
     {
         var sql = isActivated
             ? "PRAGMA foreign_keys = ON;"
