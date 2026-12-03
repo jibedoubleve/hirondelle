@@ -1,11 +1,11 @@
-using Hirondelle.Managers;
+using Hirondelle.Engine;
 using Microsoft.Data.Sqlite;
 using Shouldly;
 using Xunit;
 
-namespace Hirondelle.Tests.Managers;
+namespace Hirondelle.Tests.Engine;
 
-public sealed class ReferentialIntegrityManagerTests : IDisposable
+public sealed class IntegrityCheckerTests : IDisposable
 {
     #region Fields
 
@@ -21,17 +21,17 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                                   """;
 
     private readonly SqliteConnection _connection;
-    private readonly ReferentialIntegrityManager _manager;
+    private readonly IntegrityChecker _checker;
 
     #endregion
 
     #region Constructors
 
-    public ReferentialIntegrityManagerTests()
+    public IntegrityCheckerTests()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         _connection.Open();
-        _manager = new ReferentialIntegrityManager(_connection);
+        _checker = new IntegrityChecker(_connection);
     }
 
     #endregion
@@ -64,7 +64,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         ExecuteNonQuery("insert into alias_usage (id_alias) values (1)");
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert
         violations.ShouldBeEmpty();
@@ -77,7 +77,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         ExecuteNonQuery("create table users (id integer primary key)");
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert
         violations.ShouldBeEmpty();
@@ -91,7 +91,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         ExecuteNonQuery("insert into alias_usage (id_alias) values (1), (37), (37), (40)");
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert: the valid row is ignored, the duplicated value is reported twice
         violations.ShouldBe([Orphan("37"), Orphan("37"), Orphan("40")], ignoreOrder: true);
@@ -105,7 +105,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         ExecuteNonQuery("insert into alias_usage (id_alias) values ('zz')");
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert
         violations.ShouldBe([Orphan("'zz'")]);
@@ -128,7 +128,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         """);
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert: columns follow the foreign key declaration, not the table one
         violations.ShouldBe([
@@ -156,7 +156,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         """);
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert: one violation per row, even with a composite key
         violations.ShouldBe([
@@ -184,7 +184,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         """");
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert
         violations.ShouldBe([
@@ -206,7 +206,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         """);
 
         // act
-        var violations = _manager.Check();
+        var violations = _checker.GetViolations();
 
         // assert
         violations.Count.ShouldBe(1200);
@@ -225,7 +225,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         command.ExecuteNonQuery();
 
         // act
-        var violations = _manager.Check(tx);
+        var violations = _checker.GetViolations(tx);
 
         // assert
         violations.ShouldBe([Orphan("37")]);
@@ -243,7 +243,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         """);
 
         // act
-        var act = () => _manager.Check();
+        var act = () => _checker.GetViolations();
 
         // assert
         act.ShouldThrow<SqliteException>().Message.ShouldContain("foreign key mismatch");
@@ -255,7 +255,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         // arrange
         ExecuteNonQuery(Schema);
         ExecuteNonQuery("insert into alias_usage (id, id_alias) values (1, 37), (2, 40)");
-        var before = _manager.Check();
+        var before = _checker.GetViolations();
 
         // act: the copy gives new rowids to the orphans
         ExecuteNonQuery("""
@@ -267,10 +267,10 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
                         drop table alias_usage;
                         alter table usage_new rename to alias_usage;
                         """);
-        var after = _manager.Check();
+        var after = _checker.GetViolations();
 
         // assert
-        ReferentialIntegrityManager.FindNew(before, after).ShouldBeEmpty();
+        IntegrityChecker.DiffViolations(before, after).ShouldBeEmpty();
     }
 
     #endregion
@@ -284,7 +284,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
         ForeignKeyViolation[] violations = [Orphan("37"), Orphan("40")];
 
         // act
-        var added = ReferentialIntegrityManager.FindNew(violations, [.. violations]);
+        var added = IntegrityChecker.DiffViolations(violations, [.. violations]);
 
         // assert
         added.ShouldBeEmpty();
@@ -294,7 +294,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
     public void When_a_violation_is_fixed_Then_nothing_is_new()
     {
         // act
-        var added = ReferentialIntegrityManager.FindNew([Orphan("37"), Orphan("40")], [Orphan("40")]);
+        var added = IntegrityChecker.DiffViolations([Orphan("37"), Orphan("40")], [Orphan("40")]);
 
         // assert
         added.ShouldBeEmpty();
@@ -304,7 +304,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
     public void When_a_violation_appears_Then_it_is_new()
     {
         // act
-        var added = ReferentialIntegrityManager.FindNew([Orphan("37")], [Orphan("37"), Orphan("99")]);
+        var added = IntegrityChecker.DiffViolations([Orphan("37")], [Orphan("37"), Orphan("99")]);
 
         // assert
         added.ShouldBe([Orphan("99")]);
@@ -314,7 +314,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
     public void When_an_existing_violation_is_duplicated_Then_the_extra_one_is_new()
     {
         // act
-        var added = ReferentialIntegrityManager.FindNew([Orphan("37")], [Orphan("37"), Orphan("37")]);
+        var added = IntegrityChecker.DiffViolations([Orphan("37")], [Orphan("37"), Orphan("37")]);
 
         // assert
         added.ShouldBe([Orphan("37")]);
@@ -324,7 +324,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
     public void When_a_violation_is_fixed_and_another_one_appears_on_the_same_key_Then_it_is_new()
     {
         // act: same count before and after, a counter would miss it
-        var added = ReferentialIntegrityManager.FindNew([Orphan("37")], [Orphan("99")]);
+        var added = IntegrityChecker.DiffViolations([Orphan("37")], [Orphan("99")]);
 
         // assert
         added.ShouldBe([Orphan("99")]);
@@ -334,7 +334,7 @@ public sealed class ReferentialIntegrityManagerTests : IDisposable
     public void When_database_had_no_violation_Then_every_violation_is_new()
     {
         // act
-        var added = ReferentialIntegrityManager.FindNew([], [Orphan("37")]);
+        var added = IntegrityChecker.DiffViolations([], [Orphan("37")]);
 
         // assert
         added.ShouldBe([Orphan("37")]);

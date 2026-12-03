@@ -1,6 +1,6 @@
 using System.Data;
+using Hirondelle.Engine;
 using Hirondelle.Journal;
-using Hirondelle.Managers;
 using Hirondelle.Scripts;
 using Hirondelle.Tests.Utils;
 using Microsoft.Data.Sqlite;
@@ -9,9 +9,9 @@ using NSubstitute;
 using Shouldly;
 using Xunit;
 
-namespace Hirondelle.Tests.Managers;
+namespace Hirondelle.Tests.Engine;
 
-public class SqlManagerTests
+public class MigrationEngineTests
 {
     #region Fields
 
@@ -65,8 +65,8 @@ public class SqlManagerTests
         // arrange
         using var connection = new SqliteConnection(ConnectionString);
         connection.Open();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
 
         // act
         ExecuteNonQuery(connection,
@@ -93,11 +93,11 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
 
         // act
-        var ensure = manager.EnsureMigrationHistoryTable;
+        var ensure = engine.EnsureMigrationHistoryTable;
 
         // assert
         ensure.ShouldNotThrow();
@@ -109,10 +109,10 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         // An in-memory database lives with its connection: the table is only visible if the same one was used.
@@ -127,11 +127,11 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = provider.CreateConnection(ProviderExtensions.InMemory);
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
         connection.State.ShouldBe(ConnectionState.Open);
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         connection.State.ShouldBe(ConnectionState.Open);
@@ -142,13 +142,13 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
         var script = new Script("0.1.0_Init.sql", "create table t (id integer);");
         InsertJournal(connection, "0.1.0_Init.sql", script.Hash);
 
         // act
-        var journal = manager.ReadJournal();
+        var journal = engine.ReadJournal();
 
         // assert
         journal.ShouldBe([new JournalEntry("0.1.0_Init.sql", script.Hash)]);
@@ -159,14 +159,14 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
         InsertJournal(connection, "0.1.0_Init.sql", "hash-1");
         InsertJournal(connection, "0.2.0_Users.sql", "hash-2");
         InsertJournal(connection, "0.2.0.1_Fix.sql", "hash-3");
 
         // act
-        var journal = manager.ReadJournal();
+        var journal = engine.ReadJournal();
 
         // assert
         journal.ShouldBe(
@@ -184,11 +184,11 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
 
         // act
-        var journal = manager.ReadJournal();
+        var journal = engine.ReadJournal();
 
         // assert
         journal.ShouldBeEmpty();
@@ -199,10 +199,10 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         HasMigrationTables(connection).ShouldBeTrue();
@@ -213,8 +213,8 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
         const string sql = """
                            insert into __migration_history (script, sha256, content) 
                            values ('0.1.0_Init.sql', '1', 'dummy sql')
@@ -233,8 +233,8 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
 
         // act
         var insert = () =>
@@ -254,8 +254,8 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
 
         // act
         var insert = () =>
@@ -275,8 +275,8 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
-        manager.EnsureMigrationHistoryTable();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
         ExecuteNonQuery(connection,
             """
             insert into __migration_history (script, sha256, content)
@@ -284,7 +284,7 @@ public class SqlManagerTests
             """);
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         ExecuteScalar(connection, "select script from __migration_history")
@@ -296,12 +296,12 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
 
         ExecuteNonQuery(connection, "create table __migration_history (id integer primary key)");
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         HasMigrationTables(connection).ShouldBeTrue();
@@ -315,10 +315,10 @@ public class SqlManagerTests
     {
         // arrange
         using var connection = CreateOpenedConnection();
-        var manager = new SqlManager(connection, Substitute.For<ILoggerFactory>());
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
 
         // act
-        manager.EnsureMigrationHistoryTable();
+        engine.EnsureMigrationHistoryTable();
 
         // assert
         using var command = connection.CreateCommand();

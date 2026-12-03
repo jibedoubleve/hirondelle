@@ -2,8 +2,8 @@ using System.Data;
 using System.Data.Common;
 using System.Data.SQLite;
 using System.Reflection;
+using Hirondelle.Engine;
 using Hirondelle.Extensions;
-using Hirondelle.Managers;
 using Hirondelle.Scripts;
 using Hirondelle.Tests.Utils;
 using Microsoft.Data.Sqlite;
@@ -41,7 +41,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
     private static void ApplyByHand(DbConnection connection, IEnumerable<Script> scripts)
     {
-        new SqlManager(connection, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
+        new MigrationEngine(connection, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
 
         foreach (var script in scripts)
         {
@@ -82,12 +82,12 @@ public sealed class FileDatabaseMigrationTests : IDisposable
 
     private static IReadOnlyList<string> Migrate(DbConnection connection, string prefix = ExecutablePrefix) =>
     [
-        .. new MigrationManager(Substitute.For<ILoggerFactory>())
+        .. new SqliteMigrator(Substitute.For<ILoggerFactory>())
             .Migrate(connection, Assembly.GetExecutingAssembly(), prefix)
     ];
 
     private static IReadOnlyList<Script> Scripts() =>
-        [.. ScriptManager.Fetch(Assembly.GetExecutingAssembly(), ExecutablePrefix)];
+        [.. ScriptProvider.Fetch(Assembly.GetExecutingAssembly(), ExecutablePrefix)];
 
     private bool TableExists(Provider provider, string table)
     {
@@ -324,7 +324,7 @@ public sealed class FileDatabaseMigrationTests : IDisposable
     {
         // arrange: the journal already exists, another instance is applying the scripts and has not committed yet
         await using var other = provider.CreateConnection(_path);
-        new SqlManager(other, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
+        new MigrationEngine(other, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
         Lock(other);
         ApplyByHand(other, Scripts());
 
