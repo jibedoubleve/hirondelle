@@ -19,7 +19,7 @@ Hirondelle targets .NET 10. It works with any ADO.NET SQLite provider and does n
 - [Microsoft.Data.Sqlite](https://www.nuget.org/packages/Microsoft.Data.Sqlite) (`SqliteConnection`);
 - [System.Data.SQLite](https://www.nuget.org/packages/System.Data.SQLite) (`SQLiteConnection`).
 
-A connection to another database engine is rejected with a `NotSupportedException`.
+A connection to another database engine is rejected with a `MigrationException`.
 
 ## Quick start
 
@@ -220,7 +220,7 @@ A foreign key that references a column which is neither a primary key nor unique
 
 ### Errors
 
-Every error detected by Hirondelle is a `MigrationException`: invalid scripts, `Baseline` on a database already managed by Hirondelle, and the more specific `MigrationValidationException`, `MigrationIntegrityException` and `MigrationConcurrencyException`, which derive from it. So `catch (MigrationException)` catches them all:
+Every error detected by Hirondelle is a `MigrationException`: invalid scripts, a connection to another database engine, `Baseline` on a database already managed by Hirondelle, and the more specific `MigrationValidationException`, `MigrationIntegrityException` and `MigrationConcurrencyException`, which derive from it. So `catch (MigrationException)` catches them all:
 
 ```csharp
 try
@@ -233,10 +233,7 @@ catch (MigrationException ex)
 }
 ```
 
-Other exceptions are not wrapped:
-
-- an error in the SQL of a script is the exception of the provider (e.g. `SqliteException`);
-- a connection to another database engine throws a `NotSupportedException`.
+An error in the SQL of a script is not wrapped: it is the exception of the provider (e.g. `SqliteException`).
 
 ## Migrating from another tool
 
