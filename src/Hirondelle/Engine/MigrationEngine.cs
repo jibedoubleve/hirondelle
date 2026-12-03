@@ -100,7 +100,7 @@ internal sealed class MigrationEngine
 
             using var cmd = _dbConnection.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = script.Sql;
+            cmd.CommandText = Normalize(script.Sql);
             cmd.ExecuteNonQuery();
             AddInJournal(tx, script);
             var after = referentialIntegrity.GetViolations(tx);
@@ -122,6 +122,11 @@ internal sealed class MigrationEngine
             );
             throw;
         }
+
+        return;
+
+        //Hack: Fix System.Data.SQLite that crashes when no statement in script (#73)
+        static string Normalize(string? sql) => "pragma noop;" + Environment.NewLine + sql;
     }
 
     public IReadOnlyCollection<JournalEntry> ReadJournal()
