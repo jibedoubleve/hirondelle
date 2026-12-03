@@ -21,6 +21,13 @@ public class MigrationEngineTests
 
     #region Methods
 
+    private static SqliteConnection CreateOpenedConnection()
+    {
+        var cnn = new SqliteConnection(ConnectionString);
+        cnn.Open();
+        return cnn;
+    }
+
     private static void ExecuteNonQuery(SqliteConnection connection, string sql)
     {
         using var command = connection.CreateCommand();
@@ -81,13 +88,6 @@ public class MigrationEngineTests
         executedAt.ShouldMatch(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$");
     }
 
-    private static SqliteConnection CreateOpenedConnection()
-    {
-        var cnn = new SqliteConnection(ConnectionString);
-        cnn.Open();
-        return cnn;
-    }
-
     [Fact]
     public void When_called_twice_Then_no_exception_is_thrown()
     {
@@ -137,6 +137,63 @@ public class MigrationEngineTests
         connection.State.ShouldBe(ConnectionState.Open);
     }
 
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite, "")]
+    [InlineData(Provider.MicrosoftDataSqlite, "create table dummy(id integer)")]
+    [InlineData(Provider.MicrosoftDataSqlite,
+        """
+        /*
+        * Update Views [Fix for #95]
+        * ----
+        * This script is empty only for incrementing the version. Views will be recreated on each update
+        */
+        """
+    )]
+    [InlineData(Provider.SystemDataSQLite, "")]
+    [InlineData(Provider.SystemDataSQLite, "create table dummy(id integer)")]
+    [InlineData(Provider.SystemDataSQLite,
+        """
+        /*
+        * Update Views [Fix for #95]
+        * ----
+        * This script is empty only for incrementing the version. Views will be recreated on each update
+        */
+        """
+    )]
+    public void When_executing_empty_script_Then_nothing_happens(Provider provider, string sql)
+    {
+        // arrange
+        using var connection = provider.CreateConnection(ProviderExtensions.InMemory);
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
+
+        var script = new Script("0.4.0.sql", sql);
+
+        // act
+        var sut = () => engine.ExecuteScript(script);
+
+        // assert
+        sut.ShouldNotThrow();
+    }
+
+    [Theory]
+    [InlineData(Provider.MicrosoftDataSqlite)]
+    [InlineData(Provider.SystemDataSQLite)]
+    public void When_executing_null_script_Then_ArgumentNullException_is_thrown(Provider provider)
+    {
+        // arrange
+        using var connection = provider.CreateConnection(ProviderExtensions.InMemory);
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
+
+
+        // act
+        var sut = () => new Script("0.4.0.sql", null!);
+
+        // assert
+        sut.ShouldThrow<ArgumentNullException>();
+    }
+
     [Fact]
     public void When_journal_contains_one_entry_Then_it_is_returned_with_its_hash()
     {
@@ -144,6 +201,7 @@ public class MigrationEngineTests
         using var connection = CreateOpenedConnection();
         var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
         engine.EnsureMigrationHistoryTable();
+
         var script = new Script("0.1.0_Init.sql", "create table t (id integer);");
         InsertJournal(connection, "0.1.0_Init.sql", script.Hash);
 
@@ -175,7 +233,7 @@ public class MigrationEngineTests
                 new JournalEntry("0.2.0_Users.sql", "hash-2"),
                 new JournalEntry("0.2.0.1_Fix.sql", "hash-3")
             ],
-            ignoreOrder: true
+            true
         );
     }
 
@@ -229,27 +287,6 @@ public class MigrationEngineTests
     }
 
     [Fact]
-    public void When_script_is_inserted_without_hash_Then_exception_is_thrown()
-    {
-        // arrange
-        using var connection = CreateOpenedConnection();
-        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
-        engine.EnsureMigrationHistoryTable();
-
-        // act
-        var insert = () =>
-            ExecuteNonQuery(
-                connection,
-                "insert into __migration_history (script, content) values ('0.1.0_Init.sql', 'dummy sql')"
-            );
-
-        // assert
-        // SQLITE_CONSTRAINT_NOTNULL (1299): the failure comes from the 'not null' constraint, not from another one.
-        insert.ShouldThrow<SqliteException>()
-              .SqliteExtendedErrorCode.ShouldBe(1299);
-    }
-
-    [Fact]
     public void When_script_is_inserted_without_content_Then_exception_is_thrown()
     {
         // arrange
@@ -262,6 +299,27 @@ public class MigrationEngineTests
             ExecuteNonQuery(
                 connection,
                 "insert into __migration_history (script, sha256) values ('0.1.0_Init.sql', '1')"
+            );
+
+        // assert
+        // SQLITE_CONSTRAINT_NOTNULL (1299): the failure comes from the 'not null' constraint, not from another one.
+        insert.ShouldThrow<SqliteException>()
+              .SqliteExtendedErrorCode.ShouldBe(1299);
+    }
+
+    [Fact]
+    public void When_script_is_inserted_without_hash_Then_exception_is_thrown()
+    {
+        // arrange
+        using var connection = CreateOpenedConnection();
+        var engine = new MigrationEngine(connection, Substitute.For<ILoggerFactory>());
+        engine.EnsureMigrationHistoryTable();
+
+        // act
+        var insert = () =>
+            ExecuteNonQuery(
+                connection,
+                "insert into __migration_history (script, content) values ('0.1.0_Init.sql', 'dummy sql')"
             );
 
         // assert

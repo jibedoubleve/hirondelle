@@ -11,6 +11,9 @@ internal record Script
 
     public Script(ScriptInfo info, string value)
     {
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(value);
+        
         Info = info;
 
         // Normalisation is done here, I always want to
