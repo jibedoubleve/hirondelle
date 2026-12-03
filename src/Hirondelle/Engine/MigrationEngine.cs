@@ -5,9 +5,9 @@ using Hirondelle.Journal;
 using Hirondelle.Scripts;
 using Microsoft.Extensions.Logging;
 
-namespace Hirondelle.Managers;
+namespace Hirondelle.Engine;
 
-internal class SqlManager
+internal sealed class MigrationEngine
 {
     #region Fields
 
@@ -23,16 +23,16 @@ internal class SqlManager
     private const string TableName = "__migration_history";
 
     private readonly IDbConnection _dbConnection;
-    private readonly ILogger<SqlManager> _logger;
+    private readonly ILogger<MigrationEngine> _logger;
 
     #endregion
 
     #region Constructors
 
-    public SqlManager(IDbConnection dbConnection, ILoggerFactory loggerFactory)
+    public MigrationEngine(IDbConnection dbConnection, ILoggerFactory loggerFactory)
     {
         _dbConnection = dbConnection;
-        _logger = loggerFactory.CreateLogger<SqlManager>();
+        _logger = loggerFactory.CreateLogger<MigrationEngine>();
     }
 
     #endregion
@@ -55,7 +55,7 @@ internal class SqlManager
     private static void EnsureReferentialIntegrity(
         string script, IReadOnlyList<ForeignKeyViolation> before, IReadOnlyList<ForeignKeyViolation> after)
     {
-        var result = ReferentialIntegrityManager.FindNew(before, after);
+        var result = IntegrityChecker.DiffViolations(before, after);
         if (result.Any())
         {
             throw new MigrationIntegrityException(script, result);
@@ -74,18 +74,6 @@ internal class SqlManager
         return count > 0;
     }
 
-    public IReadOnlyList<ForeignKeyViolation> CheckReferentialIntegrity() =>
-        new ReferentialIntegrityManager(_dbConnection).Check();
-
-    public void EnsureHistoryIsEmpty()
-    {
-        if (ReadJournal().Count > 0)
-        {
-            throw new MigrationException(
-                "Cannot baseline a database already managed by Hirondelle: the journal is not empty.");
-        }
-    }
-
     public void EnsureMigrationHistoryTable()
     {
         if (TableExists()) { return; }
@@ -101,37 +89,21 @@ internal class SqlManager
         }
     }
 
-    public void EnsureSqlite()
-    {
-        using var cmd = _dbConnection.CreateCommand();
-        cmd.CommandText = "select sqlite_version();";
-        try
-        {
-            cmd.ExecuteScalar();
-        }
-        catch (DbException ex)
-        {
-            throw new NotSupportedException(
-                "Hirondelle only supports SQLite: the connection does not point to a SQLite database.",
-                ex);
-        }
-    }
-
     public void ExecuteScript(Script script)
     {
-        var referentialIntegrity = new ReferentialIntegrityManager(_dbConnection);
+        var referentialIntegrity = new IntegrityChecker(_dbConnection);
 
         using var tx = _dbConnection.BeginTransaction();
         try
         {
-            var before = referentialIntegrity.Check(tx);
+            var before = referentialIntegrity.GetViolations(tx);
 
             using var cmd = _dbConnection.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = script.Sql;
             cmd.ExecuteNonQuery();
             AddInJournal(tx, script);
-            var after = referentialIntegrity.Check(tx);
+            var after = referentialIntegrity.GetViolations(tx);
             EnsureReferentialIntegrity(script.Info.FileName, before, after);
             tx.Commit();
         }

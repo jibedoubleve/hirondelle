@@ -1,9 +1,9 @@
 using System.Reflection;
 using Hirondelle.Scripts;
 
-namespace Hirondelle.Managers;
+namespace Hirondelle.Engine;
 
-internal static class ScriptManager
+internal static class ScriptProvider
 {
     #region Methods
 

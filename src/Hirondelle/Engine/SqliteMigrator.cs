@@ -5,33 +5,44 @@ using Hirondelle.Journal;
 using Hirondelle.Scripts;
 using Microsoft.Extensions.Logging;
 
-namespace Hirondelle.Managers;
+namespace Hirondelle.Engine;
 
-internal class MigrationManager : IMigrator
+internal class SqliteMigrator : IMigrator
 {
     #region Fields
 
-    private readonly ILogger<MigrationManager> _logger;
+    private readonly ILogger<SqliteMigrator> _logger;
     private readonly ILoggerFactory _loggerFactory;
 
     #endregion
 
     #region Constructors
 
-    public MigrationManager(ILoggerFactory loggerFactory)
+    public SqliteMigrator(ILoggerFactory loggerFactory)
     {
         _loggerFactory = loggerFactory;
-        _logger = loggerFactory.CreateLogger<MigrationManager>();
+        _logger = loggerFactory.CreateLogger<SqliteMigrator>();
     }
 
     #endregion
 
     #region Methods
 
-    private IEnumerable<string> MigrateDatabase(SqlManager sqlManager, ScriptCollection scripts)
+    private static void EnsureHistoryIsEmpty(MigrationEngine engine)
     {
-        sqlManager.EnsureMigrationHistoryTable();
-        var journal = sqlManager.ReadJournal();
+        if (engine.ReadJournal().Count > 0)
+        {
+            throw new MigrationException(
+                "Cannot baseline a database already managed by Hirondelle: the journal is not empty.");
+        }
+    }
+
+    private IEnumerable<string> MigrateDatabase(IDbConnection cnn, ScriptCollection scripts)
+    {
+        var migrationEngine = new MigrationEngine(cnn, _loggerFactory);
+        
+        migrationEngine.EnsureMigrationHistoryTable();
+        var journal = migrationEngine.ReadJournal();
 
         var validator = new JournalValidator(journal, _loggerFactory);
         var errors = validator.Validate(scripts);
@@ -56,14 +67,15 @@ internal class MigrationManager : IMigrator
 
         if (pending.Count > 0)
         {
-            _logger.LogReferentialIntegrityIfAny(sqlManager.CheckReferentialIntegrity());
+            var checker = new IntegrityChecker(cnn);
+            _logger.LogReferentialIntegrityIfAny(checker.GetViolations());
         }
 
         var applied = new List<string>();
 
         foreach (var script in pending)
         {
-            sqlManager.ExecuteScript(script);
+            migrationEngine.ExecuteScript(script);
             applied.Add(script.Info.FileName);
             _logger.LogInformation("Applied script '{Script}'", script.Info.FileName);
         }
@@ -71,12 +83,13 @@ internal class MigrationManager : IMigrator
         return applied;
     }
 
-    private IEnumerable<string> MigrateHistory(SqlManager sqlManager, ScriptCollection scripts)
+    private IEnumerable<string> MigrateHistory(IDbConnection cnn, ScriptCollection scripts)
     {
-        sqlManager.EnsureMigrationHistoryTable();
-        sqlManager.EnsureHistoryIsEmpty();
+        var migrationEngine = new MigrationEngine(cnn, _loggerFactory);
+        migrationEngine.EnsureMigrationHistoryTable();
+        EnsureHistoryIsEmpty(migrationEngine);
 
-        var applied = sqlManager.SetHistory(scripts);
+        var applied = migrationEngine.SetHistory(scripts);
 
         _logger.LogInformation(
             "Baseline with {Count} scripts in history",
@@ -86,22 +99,20 @@ internal class MigrationManager : IMigrator
         return applied;
     }
 
-    private T WithinConnectionScope<T>(IDbConnection connection, Func<SqlManager, T> process)
+    private T WithinConnectionScope<T>(IDbConnection connection, Func<IDbConnection, T> process)
     {
-        var sqlManager = new SqlManager(connection, _loggerFactory);
-        
         var isClosed = connection.EnsureOpen();
 
         try
         {
-            sqlManager.EnsureSqlite();
-            var foreignKey = connection.GetForeignKey();
+            connection.EnsureSqlite();
+            var isForeignKeyEnforced = connection.GetForeignKey();
             try
             {
                 connection.SetForeignKey(false);
-                return process(sqlManager);
+                return process(connection);
             }
-            finally{connection.SetForeignKey(foreignKey);}
+            finally { connection.SetForeignKey(isForeignKeyEnforced); }
         }
         finally
         {
@@ -113,9 +124,9 @@ internal class MigrationManager : IMigrator
         IDbConnection connection, Assembly assembly, Version target, string prefix = "Hirondelle")
     {
         target = target.Normalize();
-        var scripts = ScriptManager.Fetch(assembly, prefix)
-                                   .Where(x => x.Info.Version <= target)
-                                   .ToScriptCollection();
+        var scripts = ScriptProvider.Fetch(assembly, prefix)
+                                    .Where(x => x.Info.Version <= target)
+                                    .ToScriptCollection();
 
         if (scripts.Count == 0)
         {
@@ -126,17 +137,17 @@ internal class MigrationManager : IMigrator
 
         return WithinConnectionScope<IEnumerable<string>>(
             connection,
-            sqlManager => MigrateHistory(sqlManager, scripts)
+            cnn => MigrateHistory(cnn, scripts)
         );
     }
 
     public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
     {
-        var scripts = ScriptManager.Fetch(assembly, prefix);
+        var scripts = ScriptProvider.Fetch(assembly, prefix);
 
         return WithinConnectionScope<IEnumerable<string>>(
             connection,
-            sqlManager => MigrateDatabase(sqlManager, scripts)
+            cnn => MigrateDatabase(cnn, scripts)
         );
     }
 

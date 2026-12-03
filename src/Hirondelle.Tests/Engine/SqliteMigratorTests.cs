@@ -1,9 +1,9 @@
 using System.Data;
 using System.Data.Common;
 using System.Reflection;
+using Hirondelle.Engine;
 using Hirondelle.Extensions;
 using Hirondelle.Journal;
-using Hirondelle.Managers;
 using Hirondelle.Scripts;
 using Hirondelle.Tests.Utils;
 using Microsoft.Extensions.Logging;
@@ -12,9 +12,9 @@ using NSubstitute.ExceptionExtensions;
 using Shouldly;
 using Xunit;
 
-namespace Hirondelle.Tests.Managers;
+namespace Hirondelle.Tests.Engine;
 
-public sealed class MigrationManagerTests : IDisposable
+public sealed class SqliteMigratorTests : IDisposable
 {
     #region Fields
 
@@ -43,18 +43,18 @@ public sealed class MigrationManagerTests : IDisposable
     private const string MismatchPrefix = @"Hirondelle\Migrations\Integrity\Mismatch";
 
     private DbConnection _connection;
-    private readonly MigrationManager _migrator;
+    private readonly SqliteMigrator _migrator;
 
     #endregion
 
     #region Constructors
 
-    public MigrationManagerTests()
+    public SqliteMigratorTests()
     {
         // In-memory database lives as long as the connection stays open
         _connection = Provider.MicrosoftDataSqlite.CreateConnection(ProviderExtensions.InMemory);
 
-        _migrator = new MigrationManager(Substitute.For<ILoggerFactory>());
+        _migrator = new SqliteMigrator(Substitute.For<ILoggerFactory>());
     }
 
     #endregion
@@ -68,7 +68,7 @@ public sealed class MigrationManagerTests : IDisposable
     }
 
     private void EnsureTable() =>
-        new SqlManager(_connection, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
+        new MigrationEngine(_connection, Substitute.For<ILoggerFactory>()).EnsureMigrationHistoryTable();
 
     private void ExecuteNonQuery(string sql)
     {
@@ -119,7 +119,7 @@ public sealed class MigrationManagerTests : IDisposable
         _migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), prefix);
 
     private static IReadOnlyList<Script> Scripts(string prefix) =>
-        [.. ScriptManager.Fetch(Assembly.GetExecutingAssembly(), prefix)];
+        [.. ScriptProvider.Fetch(Assembly.GetExecutingAssembly(), prefix)];
 
     private bool TableExists(string table) =>
         (long)ExecuteScalar($"select count(*) from sqlite_master where type = 'table' and name = '{table}'")! == 1;
@@ -737,7 +737,7 @@ public sealed class MigrationManagerTests : IDisposable
     {
         // arrange
         var logger = new FakeLogger();
-        var migrator = new MigrationManager(logger.AsFactory());
+        var migrator = new SqliteMigrator(logger.AsFactory());
         CreateOrphans();
 
         // act: two pending scripts, one warning
@@ -754,7 +754,7 @@ public sealed class MigrationManagerTests : IDisposable
     {
         // arrange
         var logger = new FakeLogger();
-        var migrator = new MigrationManager(logger.AsFactory());
+        var migrator = new SqliteMigrator(logger.AsFactory());
 
         // act
         migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), NeutralPrefix);
@@ -771,7 +771,7 @@ public sealed class MigrationManagerTests : IDisposable
         Migrate(NeutralPrefix);
 
         var logger = new FakeLogger();
-        var migrator = new MigrationManager(logger.AsFactory());
+        var migrator = new SqliteMigrator(logger.AsFactory());
 
         // act
         migrator.Migrate(_connection, Assembly.GetExecutingAssembly(), NeutralPrefix);
@@ -906,7 +906,7 @@ public sealed class MigrationManagerTests : IDisposable
     {
         // arrange
         var logger = new FakeLogger();
-        var migrator = new MigrationManager(logger.AsFactory());
+        var migrator = new SqliteMigrator(logger.AsFactory());
 
         // act
         migrator.Baseline(_connection,
