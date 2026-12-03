@@ -85,7 +85,7 @@ The migration fails before running anything (`MigrationException`) when:
 
 - a script has an invalid name;
 - two scripts have the same version;
-- the assembly contains no script.
+- the assembly contains no script (see [Troubleshooting](#troubleshooting)).
 
 ## Configuration
 
@@ -101,16 +101,110 @@ The embedding is configured with MSBuild properties in your `.csproj`:
 </PropertyGroup>
 ```
 
-The scripts are embedded with a logical name starting with `Hirondelle\`, which is the default `prefix` of `Migrate`. If you embed the scripts yourself (`HirondelleAutoEmbed` set to `false`), give them a logical name that starts with the prefix you pass to `Migrate`:
+The scripts are embedded with a logical name starting with `Hirondelle\`, which is the default `prefix` of `Migrate`.
+
+### When the scripts are embedded automatically
+
+The automatic embedding comes from the `build/Hirondelle.targets` file of the package. MSBuild imports it only through a `PackageReference` to Hirondelle (the package ships it in `build/` and `buildTransitive/`).
+
+A `ProjectReference` to `Hirondelle.csproj` (e.g. Hirondelle cloned as a Git submodule) does **not** import it. Either import the file yourself:
+
+```xml
+<Import Project="..\hirondelle\src\Hirondelle\build\Hirondelle.targets" />
+```
+
+or embed the scripts by hand (see below).
+
+### Embedding the scripts by hand
+
+Without the `.targets` file, or with `HirondelleAutoEmbed` set to `false`, declare the scripts as `EmbeddedResource` items:
 
 ```xml
 <ItemGroup>
-    <EmbeddedResource Include="Sql\**\*.sql" LogicalName="MyScripts\%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Migrations\**\*.sql"
+                      LogicalName="Hirondelle\%(RecursiveDir)%(Filename)%(Extension)" />
+</ItemGroup>
+```
+
+- The `LogicalName` must start with `Hirondelle\`, the default `prefix` of `Migrate`. Without it, the resource gets a name built from the namespace of the project (e.g. `MyApp.Migrations.1.0.0_create_tables.sql`) and Hirondelle does not find it.
+- Keep `%(RecursiveDir)`: it keeps the subfolders in the logical name, as the automatic embedding does.
+
+With another prefix, pass it to `Migrate` (and to `Baseline`):
+
+```xml
+<ItemGroup>
+    <EmbeddedResource Include="Sql\**\*.sql"
+                      LogicalName="MyScripts\%(RecursiveDir)%(Filename)%(Extension)" />
 </ItemGroup>
 ```
 
 ```csharp
 migrator.Migrate(connection, typeof(Program).Assembly, prefix: "MyScripts");
+```
+
+### Scripts in another project
+
+The scripts do not have to live in the project that runs the migration. A `Scripts` project can hold the `.sql` files and embed them by hand, without referencing Hirondelle:
+
+```
+MyApp.Scripts/
+├── MyApp.Scripts.csproj
+├── ScriptsMarker.cs
+└── Migrations/
+    └── 1.0.0_create_tables.sql
+```
+
+```xml
+<!-- MyApp.Scripts.csproj -->
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <EmbeddedResource Include="Migrations\**\*.sql"
+                          LogicalName="Hirondelle\%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+</Project>
+```
+
+```csharp
+// ScriptsMarker.cs: an empty type, only to reach the assembly
+namespace MyApp.Scripts;
+
+public sealed class ScriptsMarker;
+```
+
+The core project references Hirondelle and the `Scripts` project, and passes the `Scripts` assembly to `Migrate`:
+
+```csharp
+migrator.Migrate(connection, typeof(ScriptsMarker).Assembly);
+```
+
+### Libraries that use Hirondelle
+
+The `.targets` file is also in `buildTransitive/`: a project that consumes a library using Hirondelle gets it too, and embeds its own `Migrations` folder, if it has one. Where no script must be embedded, turn it off in the consuming project:
+
+```xml
+<PropertyGroup>
+    <HirondelleAutoEmbed>false</HirondelleAutoEmbed>
+</PropertyGroup>
+```
+
+### Troubleshooting
+
+`No migration script found in assembly '…' with prefix '…'` (a `MigrationException`) means that the assembly passed to `Migrate` has no `.sql` resource whose name starts with the prefix:
+
+- the wrong assembly is passed (e.g. `typeof(Program).Assembly` while the scripts are in another project);
+- the scripts are not embedded (`.targets` not imported, `HirondelleAutoEmbed` set to `false`, wrong `HirondelleFolder`);
+- the logical name does not start with the prefix.
+
+To see what is embedded, list the resources of the assembly:
+
+```csharp
+foreach (var name in typeof(Program).Assembly.GetManifestResourceNames())
+{
+    Console.WriteLine(name);
+}
 ```
 
 ## How a migration runs
