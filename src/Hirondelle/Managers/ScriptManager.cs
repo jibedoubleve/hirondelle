@@ -36,7 +36,7 @@ internal static class ScriptManager
 
         if (!resources.Any())
         {
-            throw new ArgumentException(
+            throw new MigrationException(
                 $"No migration script found in assembly '{assembly.FullName}' with prefix '{prefix}'."
             );
         }

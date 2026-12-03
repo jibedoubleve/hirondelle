@@ -71,7 +71,7 @@ public class ScriptCollectionTests
         var sut = () => new ScriptCollection(scripts.ToScripts());
 
         // assert
-        sut.ShouldThrow<ArgumentException>();
+        sut.ShouldThrow<MigrationException>();
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public class ScriptCollectionTests
         var sut = () => new ScriptCollection(scripts.ToScripts());
 
         // assert
-        sut.ShouldThrow<ArgumentException>();
+        sut.ShouldThrow<MigrationException>();
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class ScriptCollectionTests
         var sut = () => new ScriptCollection(scripts.ToScripts());
 
         // assert
-        sut.ShouldThrow<ArgumentException>();
+        sut.ShouldThrow<MigrationException>();
     }
 
     [Fact]

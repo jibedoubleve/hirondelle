@@ -37,7 +37,7 @@ internal sealed partial record ScriptInfo
         var fileName = scriptName[(scriptName.LastIndexOfAny(['\\', '/']) + 1)..];
         var matches = NameParser().Matches(fileName);
 
-        if (matches.Count == 0) { throw new ArgumentException($"Invalid script name: {fileName}"); }
+        if (matches.Count == 0) { throw new MigrationException($"Invalid script name: {fileName}"); }
 
         var name = matches[0].Groups["name"].Value;
 
@@ -47,7 +47,7 @@ internal sealed partial record ScriptInfo
 
             return new ScriptInfo(version, name, fileName);
         }
-        catch (Exception ex) { throw new ArgumentException($"Invalid version in script name: {fileName}", ex); }
+        catch (Exception ex) { throw new MigrationException($"Invalid version in script name: {fileName}", ex); }
 
 
         static Version ParseNormalized(string versionString)

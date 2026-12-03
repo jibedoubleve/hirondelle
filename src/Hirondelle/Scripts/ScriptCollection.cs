@@ -28,9 +28,8 @@ internal sealed class ScriptCollection : IReadOnlyCollection<Script>
 
             if (current == previous)
             {
-                throw new ArgumentException(
-                    $"A script with the same version {current} already exists.",
-                    nameof(scripts)
+                throw new MigrationException(
+                    $"A script with the same version {current} already exists."
                 );
             }
         }

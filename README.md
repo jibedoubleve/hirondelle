@@ -81,7 +81,7 @@ A script name is a version, an optional name, and the `.sql` extension:
 - Scripts are applied in **version order**, not in alphabetical order: `1.10.0` comes after `1.9.0`.
 - Subfolders are only for organising the scripts: the folder is not part of the script identity, only its file name.
 
-The migration fails before running anything (`ArgumentException`) when:
+The migration fails before running anything (`MigrationException`) when:
 
 - a script has an invalid name;
 - two scripts have the same version;
@@ -218,6 +218,26 @@ catch (MigrationIntegrityException ex)
 
 A foreign key that references a column which is neither a primary key nor unique is an error in the schema: SQLite reports it as `foreign key mismatch`, through the exception of the provider, and the script is rolled back.
 
+### Errors
+
+Every error detected by Hirondelle is a `MigrationException`: invalid scripts, `Baseline` on a database already managed by Hirondelle, and the more specific `MigrationValidationException`, `MigrationIntegrityException` and `MigrationConcurrencyException`, which derive from it. So `catch (MigrationException)` catches them all:
+
+```csharp
+try
+{
+    migrator.Migrate(connection, typeof(Program).Assembly);
+}
+catch (MigrationException ex)
+{
+    Console.WriteLine(ex.Message);
+}
+```
+
+Other exceptions are not wrapped:
+
+- an error in the SQL of a script is the exception of the provider (e.g. `SqliteException`);
+- a connection to another database engine throws a `NotSupportedException`.
+
 ## Migrating from another tool
 
 An application that moves to Hirondelle usually has databases already migrated by its previous tool, and existing scripts in another format. The steps below come from moving an existing desktop application to Hirondelle.
@@ -243,7 +263,7 @@ migrator.Migrate(connection, assembly);
 - A new database only needs `Migrate`.
 - `Baseline` records every script whose version is lower than or equal to the given version (file name, hash, content), in a single transaction, and returns their file names. The version is normalised like the script versions: `0.4` and `0.4.0` are the same.
 - A version above the latest script records all the scripts.
-- `Baseline` is only allowed on an empty journal: on a database already managed by Hirondelle, it throws an `InvalidOperationException` and records nothing. So `ReadPreviousToolVersion` must return `null` once the database has been baselined.
+- `Baseline` is only allowed on an empty journal: on a database already managed by Hirondelle, it throws a `MigrationException` and records nothing. So `ReadPreviousToolVersion` must return `null` once the database has been baselined.
 
 `ReadPreviousToolVersion` depends on the previous tool: read its journal table, or the `PRAGMA user_version` it maintained. For example, with a tool that stored its version in `user_version` (`4` for version `0.4`):
 

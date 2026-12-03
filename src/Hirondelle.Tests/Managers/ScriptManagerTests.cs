@@ -19,7 +19,7 @@ public class ScriptManagerTests
         );
 
         // assert
-        scripts.ShouldThrow<ArgumentException>()
+        scripts.ShouldThrow<MigrationException>()
                .Message.ShouldContain("0.X.1_Fix_DDL.sql");
     }
 
@@ -59,7 +59,7 @@ public class ScriptManagerTests
         var scripts = () => ScriptManager.Fetch(Assembly.GetExecutingAssembly(), prefix);
 
         // assert
-        scripts.ShouldThrow<ArgumentException>()
+        scripts.ShouldThrow<MigrationException>()
                .Message.ShouldContain("No migration script found");
     }
 
@@ -73,7 +73,7 @@ public class ScriptManagerTests
         );
 
         // assert
-        scripts.ShouldThrow<ArgumentException>()
+        scripts.ShouldThrow<MigrationException>()
                .Message.ShouldContain("same version");
     }
 
