@@ -1,6 +1,6 @@
 namespace Hirondelle;
 
-public class MigrationConcurrencyException : Exception
+public class MigrationConcurrencyException : MigrationException
 {
     #region Constructors
 

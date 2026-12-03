@@ -26,7 +26,7 @@ public class ScriptInfoTests
         Action act = () => ScriptInfo.Parse(scriptName);
 
         // assert
-        act.ShouldThrow<ArgumentException>();
+        act.ShouldThrow<MigrationException>();
     }
 
     [Theory]

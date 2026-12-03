@@ -81,7 +81,7 @@ internal class SqlManager
     {
         if (ReadJournal().Count > 0)
         {
-            throw new InvalidOperationException(
+            throw new MigrationException(
                 "Cannot baseline a database already managed by Hirondelle: the journal is not empty.");
         }
     }

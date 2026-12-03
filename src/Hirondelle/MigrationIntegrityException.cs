@@ -1,7 +1,7 @@
 namespace Hirondelle;
 
 public class MigrationIntegrityException(string script, IReadOnlyList<ForeignKeyViolation> violations)
-    : Exception(BuildMessage(script, violations))
+    : MigrationException(BuildMessage(script, violations))
 {
     #region Properties
 

@@ -928,7 +928,7 @@ public sealed class MigrationManagerTests : IDisposable
         var act = () => Baseline("1.0.0");
 
         // assert
-        act.ShouldThrow<InvalidOperationException>();
+        act.ShouldThrow<MigrationException>();
     }
 
     [Fact]
@@ -939,7 +939,7 @@ public sealed class MigrationManagerTests : IDisposable
         Apply("0.1.0_create_users.sql");
 
         // act
-        Should.Throw<InvalidOperationException>(() => Baseline("1.0.0"));
+        Should.Throw<MigrationException>(() => Baseline("1.0.0"));
 
         // assert
         ReadJournal().Select(r => r.Script).ShouldBe(["0.1.0_create_users.sql"]);
@@ -952,7 +952,7 @@ public sealed class MigrationManagerTests : IDisposable
         var act = () => Baseline("9.0", @"Hirondelle\Migrations\Invalid");
 
         // assert
-        act.ShouldThrow<ArgumentException>().Message.ShouldContain("0.X.1_Fix_DDL.sql");
+        act.ShouldThrow<MigrationException>().Message.ShouldContain("0.X.1_Fix_DDL.sql");
     }
 
     [Fact]
@@ -962,7 +962,7 @@ public sealed class MigrationManagerTests : IDisposable
         var act = () => Baseline("9.0", @"Hirondelle\Migrations\Duplicate");
 
         // assert
-        act.ShouldThrow<ArgumentException>().Message.ShouldContain("same version");
+        act.ShouldThrow<MigrationException>().Message.ShouldContain("same version");
     }
 
     [Fact]
@@ -972,14 +972,14 @@ public sealed class MigrationManagerTests : IDisposable
         var act = () => Baseline("9.0", @"Hirondelle\Migrations\DoesNotExist");
 
         // assert
-        act.ShouldThrow<ArgumentException>().Message.ShouldContain("No migration script found");
+        act.ShouldThrow<MigrationException>().Message.ShouldContain("No migration script found");
     }
 
     [Fact]
     public void When_a_script_is_invalid_Then_baseline_records_nothing()
     {
         // arrange & act
-        Should.Throw<ArgumentException>(() => Baseline("9.0", @"Hirondelle\Migrations\Invalid"));
+        Should.Throw<MigrationException>(() => Baseline("9.0", @"Hirondelle\Migrations\Invalid"));
 
         // assert: the database was not touched
         TableExists("__migration_history").ShouldBeFalse();
