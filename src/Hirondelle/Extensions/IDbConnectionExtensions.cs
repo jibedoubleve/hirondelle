@@ -25,9 +25,10 @@ internal static class IDbConnectionExtensions
         }
         catch (DbException ex)
         {
-            throw new NotSupportedException(
+            throw new MigrationException(
                 "Hirondelle only supports SQLite: the connection does not point to a SQLite database.",
-                ex);
+                ex
+            );
         }
     }
 

@@ -184,7 +184,7 @@ public sealed class SqliteMigratorTests : IDisposable
 
         // act
         var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
-        var ex = act.ShouldThrow<NotSupportedException>();
+        var ex = act.ShouldThrow<MigrationException>();
 
         // assert
         ex.InnerException.ShouldBeSameAs(error);
@@ -198,7 +198,7 @@ public sealed class SqliteMigratorTests : IDisposable
 
         // act
         var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
-        act.ShouldThrow<NotSupportedException>();
+        act.ShouldThrow<MigrationException>();
 
         // assert: only the version query was created, neither the journal nor any script was touched
         connection.Received(1).CreateCommand();
@@ -788,7 +788,7 @@ public sealed class SqliteMigratorTests : IDisposable
 
         // act
         var act = () => _migrator.Migrate(connection, Assembly.GetExecutingAssembly(), ExecutablePrefix);
-        act.ShouldThrow<NotSupportedException>();
+        act.ShouldThrow<MigrationException>();
 
         // assert
         connection.Received(1).Open();
