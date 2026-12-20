@@ -29,5 +29,7 @@
         <!-- Embeds every file (.sql, .SQL, .txt) regardless of the OS glob case sensitivity -->
         <EmbeddedResource Include="Migrations\Mixed\**"
                           LogicalName="Hirondelle\Migrations\Mixed\%(RecursiveDir)%(Filename)%(Extension)"/>
+        <!-- The same scripts as files, for the directory source -->
+        <None Include="Migrations\**" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 </Project>
