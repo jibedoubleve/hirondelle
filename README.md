@@ -21,6 +21,29 @@ Hirondelle targets .NET 10. It works with any ADO.NET SQLite provider and does n
 
 A connection to another database engine is rejected with a `MigrationException`.
 
+### Command line tool
+
+Hirondelle is also available as a .NET tool, to create a database without writing any code:
+
+```shell
+dotnet tool install --global Hirondelle.Cli
+```
+
+It installs the `hir` command:
+
+```shell
+hir create --scripts ./Migrations --output ./app.db
+```
+
+| Option              | Description                                                         |
+|---------------------|---------------------------------------------------------------------|
+| `-s`, `--scripts`   | Directory that contains the SQL scripts to run.                     |
+| `-o`, `--output`    | Path of the database file to create.                                |
+| `--overwrite`       | Replace the output file if it already exists.                       |
+| `-v`, `--verbose`   | Show the stack trace on error.                                      |
+
+The scripts follow the same naming and ordering rules as embedded scripts (see [Script names](#script-names)). If a script fails, the new database is deleted, and the previous file is put back when `--overwrite` was used.
+
 ## Quick start
 
 **1. Add your scripts** in a `Migrations` folder at the root of your project:
