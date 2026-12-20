@@ -37,10 +37,16 @@ internal class SqliteMigrator : IMigrator
         }
     }
 
+    private IEnumerable<string> Migrate(IDbConnection connection, ScriptCollection scripts)
+        => WithinConnectionScope<IEnumerable<string>>(
+            connection,
+            cnn => MigrateDatabase(cnn, scripts)
+        );
+
     private IEnumerable<string> MigrateDatabase(IDbConnection cnn, ScriptCollection scripts)
     {
         var migrationEngine = new MigrationEngine(cnn, _loggerFactory);
-        
+
         migrationEngine.EnsureMigrationHistoryTable();
         var journal = migrationEngine.ReadJournal();
 
@@ -120,6 +126,7 @@ internal class SqliteMigrator : IMigrator
         }
     }
 
+    /// <inheritdoc />
     public IEnumerable<string> Baseline(
         IDbConnection connection, Assembly assembly, Version target, string prefix = "Hirondelle")
     {
@@ -141,14 +148,18 @@ internal class SqliteMigrator : IMigrator
         );
     }
 
+    /// <inheritdoc />
     public IEnumerable<string> Migrate(IDbConnection connection, Assembly assembly, string prefix = "Hirondelle")
     {
         var scripts = ScriptProvider.Fetch(assembly, prefix);
+        return Migrate(connection, scripts);
+    }
 
-        return WithinConnectionScope<IEnumerable<string>>(
-            connection,
-            cnn => MigrateDatabase(cnn, scripts)
-        );
+    /// <inheritdoc />
+    public IEnumerable<string> Migrate(IDbConnection connection, DirectoryInfo directory)
+    {
+        var scripts = FileScriptProvider.Fetch(directory);
+        return Migrate(connection, scripts);
     }
 
     #endregion
