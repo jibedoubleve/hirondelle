@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+
+        <PackAsTool>true</PackAsTool>
+        <ToolCommandName>hir</ToolCommandName>
+        <!-- runs on the newest installed runtime, not only on .NET 10 -->
+        <RollForward>Major</RollForward>
+    </PropertyGroup>
+
+    <!--  NUGET  -->
+    <!-- identity and description shown on nuget.org; shared metadata is in src/Directory.Build.props -->
+    <PropertyGroup>
+        <PackageId>Hirondelle.Cli</PackageId>
+        <Description>Command line tool for Hirondelle: creates a SQLite database from a directory of SQL scripts.</Description>
+        <PackageTags>sqlite;migration;database;schema;cli;dotnet-tool</PackageTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1"/>
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1"/>
+        <PackageReference Include="Spectre.Console" Version="0.57.2"/>
+        <PackageReference Include="Spectre.Console.Cli" Version="0.57.2"/>
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\Hirondelle\Hirondelle.csproj" />
+    </ItemGroup>
+
+</Project>

@@ -10,6 +10,7 @@ var configuration = Argument("configuration", "Release");
 var solution      = "./Hirondelle.slnx";
 var repoName      = "Hirondelle";
 var library       = "./src/Hirondelle/Hirondelle.csproj";
+var tool          = "./src/Hirondelle.Cli/Hirondelle.Cli.csproj";
 var artifacts     = MakeAbsolute(Directory("./artifacts"));
 
 GitVersion gitVersion = null;
@@ -102,29 +103,36 @@ Task("Coverage")
     Information("Coverage report: {0}", reportDirectory.CombineWithFilePath("index.html"));
 });
 
-// Packs the library (.nupkg + .snupkg) into ./artifacts with the version computed by GitVersion,
-// then checks the package content. Nothing is published.
+// Packs the library and the dotnet tool (.nupkg + .snupkg) into ./artifacts with the version
+// computed by GitVersion, then checks the library package content. Nothing is published.
 Task("Pack")
     .IsDependentOn("Build")
     .Does(() =>
 {
     CleanDirectory(artifacts);
 
-    DotNetPack(library, new DotNetPackSettings
+    // Both packages share the version: one release publishes both.
+    foreach (var project in new[] { library, tool })
     {
-        Configuration   = configuration,
-        NoBuild         = true,
-        NoRestore       = true,
-        OutputDirectory = artifacts,
-        MSBuildSettings = new DotNetMSBuildSettings()
-            // SemVer (0.4.0-beta.3), not NuGetVersion: GitVersion's NuGetVersion is the legacy
-            // NuGet v1 format (0.4.0-beta0003), useless since NuGet supports SemVer 2.0.
-            .WithProperty("PackageVersion", gitVersion.SemVer)
-    });
+        DotNetPack(project, new DotNetPackSettings
+        {
+            Configuration   = configuration,
+            NoBuild         = true,
+            NoRestore       = true,
+            OutputDirectory = artifacts,
+            MSBuildSettings = new DotNetMSBuildSettings()
+                // SemVer (0.4.0-beta.3), not NuGetVersion: GitVersion's NuGetVersion is the legacy
+                // NuGet v1 format (0.4.0-beta0003), useless since NuGet supports SemVer 2.0.
+                .WithProperty("PackageVersion", gitVersion.SemVer)
+        });
+    }
 
-    var package = GetFiles($"{artifacts}/*.nupkg").Single();
-    CheckPackageContent(package);
-    Information("Package: {0}", package);
+    // Only the library ships a .targets: the tool package is not checked.
+    CheckPackageContent(GetPackage("Hirondelle"));
+    foreach (var package in GetPackages())
+    {
+        Information("Package: {0}", package);
+    }
 });
 
 // Run by the CI: tests with coverage, then the package. Build runs once.
@@ -163,7 +171,7 @@ Task("Release-Draft")
     });
 });
 
-// Pushes the package (.nupkg, and the .snupkg next to it) to nuget.org.
+// Pushes the packages (each .nupkg, and the .snupkg next to it) to nuget.org.
 // Run by the publish workflow when a GitHub release is published, on the commit of its tag.
 // A published version can never be replaced (only unlisted): nothing is pushed unless the
 // package version is exactly the release tag, and the GitHub pre-release flag agrees with it.
@@ -193,21 +201,34 @@ Task("Publish")
             : $"The release is final but its tag '{tag}' has a label: untick 'pre-release' only for a X.Y.Z tag.");
     }
 
-    var package = GetFiles($"{artifacts}/*.nupkg").Single();
-    Information("Publishing {0} to nuget.org", package.GetFilename());
-
-    DotNetNuGetPush(package, new DotNetNuGetPushSettings
+    // The library first: the tool depends on it.
+    foreach (var package in new[] { GetPackage("Hirondelle"), GetPackage("Hirondelle.Cli") })
     {
-        Source        = "https://api.nuget.org/v3/index.json",
-        ApiKey        = apiKey,
-        // Re-running the workflow after a successful push must not fail on the existing version.
-        SkipDuplicate = true
-    });
+        Information("Publishing {0} to nuget.org", package.GetFilename());
+
+        DotNetNuGetPush(package, new DotNetNuGetPushSettings
+        {
+            Source        = "https://api.nuget.org/v3/index.json",
+            ApiKey        = apiKey,
+            // Re-running the workflow after a successful push must not fail on the existing version.
+            SkipDuplicate = true
+        });
+    }
 });
 
 Task("Default").IsDependentOn("Test");
 
 RunTarget(target);
+
+// The .nupkg files in ./artifacts (the .snupkg are pushed along with them).
+FilePath[] GetPackages() => GetFiles($"{artifacts}/*.nupkg").ToArray();
+
+// The .nupkg of a package id: the name is "<id>.<version>.nupkg", so "Hirondelle." also
+// matches "Hirondelle.Cli.<version>.nupkg"; the version starts with a digit, the id suffix does not.
+FilePath GetPackage(string packageId) => GetPackages()
+    .Single(p => System.Text.RegularExpressions.Regex.IsMatch(
+        p.GetFilename().FullPath,
+        $@"^{System.Text.RegularExpressions.Regex.Escape(packageId)}\.\d"));
 
 // NuGet only imports a .targets named after the package id: if the package is renamed without
 // renaming the file, the consumer's scripts silently stop being embedded. The id is read from
